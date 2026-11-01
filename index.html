@@ -986,7 +986,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     <label>Código do produto</label><input id="entradaCodigo" inputmode="numeric" placeholder="Código de barras">
     <div class="grid2">
       <div><label id="entradaQtdLabel">Quantidade recebida</label><input id="entradaQtd" type="number" min="1" step="1" value="1"><div id="entradaConversao" class="small"></div></div>
-      <div><label id="entradaCustoLabel">Custo unitário</label><input id="entradaCusto" type="number" min="0" step="0.01"></div>
+      <div><label id="entradaCustoLabel">Custo unitário desta compra</label><input id="entradaCusto" type="number" min="0" step="0.01"><div id="entradaCustoPreview" class="small"></div></div>
     </div>
     <label>Fornecedor (opcional)</label><input id="entradaFornecedor" placeholder="Ex.: Atacadão">
     <br><br>
@@ -4902,10 +4902,27 @@ function carregarProdutoEntrada(codigo){
   $('entradaCusto').value=num(p.custo)||'';
   const forma=p.formaCompra||'unidade', por=Math.max(1,Math.floor(num(p.unidadesEmbalagem)||1));
   $('entradaQtdLabel').textContent=forma==='unidade'?'Quantidade recebida':('Quantidade de '+(forma==='caixa'?'caixas':'fardos')+' recebidos');
-  $('entradaCustoLabel').textContent='Custo unitário';
+  $('entradaCustoLabel').textContent='Custo unitário desta compra';
   $('entradaConversao').innerHTML=forma==='unidade'?'':('Cada '+forma+' contém <b>'+por+' un.</b> · o estoque será convertido automaticamente para unidades.');
-  $('entradaMsg').innerHTML='<div class="msg">Produto: <b>'+esc(p.nome)+'</b> · estoque atual: <b>'+num(p.estoque)+' un.</b>'+(forma!=='unidade'?' · compra por <b>'+esc(forma)+'</b> ('+por+' un.)':'')+'</div>';
+  $('entradaMsg').innerHTML='<div class="msg">Produto: <b>'+esc(p.nome)+'</b> · estoque atual: <b>'+num(p.estoque)+' un.</b> · custo médio atual: <b>'+money(p.custo)+'</b>'+(forma!=='unidade'?' · compra por <b>'+esc(forma)+'</b> ('+por+' un.)':'')+'</div>';
+  atualizarPreviewCustoMedioEntrada();
   return true;
+}
+
+function atualizarPreviewCustoMedioEntrada(){
+  const codigo=($('entradaProdutoSelect').value || $('entradaCodigo').value || '').trim();
+  const p=produtos[codigo], box=$('entradaCustoPreview');
+  if(!box)return;
+  if(!p){box.textContent='';return;}
+  const qtdInformada=Math.floor(num($('entradaQtd').value));
+  const custoNovo=num($('entradaCusto').value);
+  const forma=p.formaCompra||'unidade', por=Math.max(1,Math.floor(num(p.unidadesEmbalagem)||1));
+  const q=forma==='unidade'?qtdInformada:qtdInformada*por;
+  const estoqueAnterior=Math.max(0,num(p.estoque));
+  const custoAnterior=Math.max(0,num(p.custo));
+  if(q<1 || custoNovo<=0){box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b>. Informe quantidade e custo desta compra para ver o novo custo médio.';return;}
+  const novoCustoMedio=estoqueAnterior>0 ? ((estoqueAnterior*custoAnterior)+(q*custoNovo))/(estoqueAnterior+q) : custoNovo;
+  box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b> → após esta entrada: <b>'+money(novoCustoMedio)+'</b>';
 }
 
 $('entradaProdutoSelect').addEventListener('change',function(){
@@ -4916,6 +4933,9 @@ $('entradaCodigo').addEventListener('input',function(){
   const codigo=this.value.trim();
   if(produtos[codigo])carregarProdutoEntrada(codigo);
 });
+
+$('entradaQtd').addEventListener('input',atualizarPreviewCustoMedioEntrada);
+$('entradaCusto').addEventListener('input',atualizarPreviewCustoMedioEntrada);
 
 $('registrarEntradaBtn').addEventListener('click',function(){
   try{
@@ -4948,9 +4968,13 @@ $('registrarEntradaBtn').addEventListener('click',function(){
 
     const formaCompra=p.formaCompra||'unidade', unidadesEmbalagem=Math.max(1,Math.floor(num(p.unidadesEmbalagem)||1));
     const q=formaCompra==='unidade'?qtdInformada:qtdInformada*unidadesEmbalagem;
-    const estoqueAnterior=num(p.estoque);
+    const estoqueAnterior=Math.max(0,num(p.estoque));
+    const custoAnterior=Math.max(0,num(p.custo));
+    // Custo médio ponderado: preserva o valor do estoque antigo e soma o custo da nova compra.
+    // Se não havia estoque, o custo médio passa a ser o custo desta nova entrada.
+    const custoMedioNovo=custo>0 ? (estoqueAnterior>0 ? ((estoqueAnterior*custoAnterior)+(q*custo))/(estoqueAnterior+q) : custo) : custoAnterior;
     p.estoque=estoqueAnterior+q;
-    if(custo>0)p.custo=custo;
+    if(custo>0)p.custo=Number(custoMedioNovo.toFixed(4));
 
     entradas.push({
       id:'e_'+Date.now()+'_'+Math.random().toString(36).slice(2,7),
@@ -4960,6 +4984,9 @@ $('registrarEntradaBtn').addEventListener('click',function(){
       q:q,
       qtdCompra:qtdInformada,formaCompra,unidadesEmbalagem,
       custo:custo,
+      custoCompra:custo,
+      custoAnterior:custoAnterior,
+      custoMedioNovo:num(p.custo),
       fornecedor:fornecedor,
       estoqueAnterior:estoqueAnterior,
       estoqueNovo:p.estoque
@@ -4973,8 +5000,9 @@ $('registrarEntradaBtn').addEventListener('click',function(){
     $('entradaQtdLabel').textContent='Quantidade recebida';$('entradaConversao').textContent='';
     $('entradaCusto').value='';
     $('entradaFornecedor').value='';
+    if($('entradaCustoPreview'))$('entradaCustoPreview').textContent='';
 
-    $('entradaMsg').innerHTML='<div class="msg ok">✅ Entrada registrada com sucesso!<br><b>'+esc(p.nome)+'</b>: '+estoqueAnterior+' → <b>'+p.estoque+' un.</b></div>';
+    $('entradaMsg').innerHTML='<div class="msg ok">✅ Entrada registrada com sucesso!<br><b>'+esc(p.nome)+'</b>: '+estoqueAnterior+' → <b>'+p.estoque+' un.</b><br>Custo desta compra: <b>'+money(custo)+'</b> · custo médio: <b>'+money(custoAnterior)+'</b> → <b>'+money(p.custo)+'</b></div>';
 
     atualizarTudo();
     beep();
@@ -5002,7 +5030,7 @@ function renderEstoque(){
   }).join(''):(termoEstoque?'Nenhum produto encontrado para esta pesquisa.':'Nenhum produto cadastrado.');
   $('listaEntradas').innerHTML=entradas.length?entradas.slice().reverse().slice(0,20).map(e=>`
     <div class="item"><div class="between"><b>${esc(e.n)}</b><b>${(e.tipo==='inventario'||e.tipo==='consumo')?(num(e.q)>0?'+':'')+num(e.q):( '+'+num(e.q))} un.</b></div>
-    <div class="small">${new Date(e.d).toLocaleString('pt-BR')} · ${e.tipo==='inventario'?'📦 Ajuste por inventário · '+num(e.estoqueAnterior)+' → '+num(e.estoqueNovo):e.tipo==='consumo'?'🥤 Retirada para consumo · '+num(e.estoqueAnterior)+' → '+num(e.estoqueNovo):'custo '+money(e.custo)+(e.fornecedor?' · '+esc(e.fornecedor):'')}</div></div>`).join(''):'Nenhuma entrada registrada.';
+    <div class="small">${new Date(e.d).toLocaleString('pt-BR')} · ${e.tipo==='inventario'?'📦 Ajuste por inventário · '+num(e.estoqueAnterior)+' → '+num(e.estoqueNovo):e.tipo==='consumo'?'🥤 Retirada para consumo · '+num(e.estoqueAnterior)+' → '+num(e.estoqueNovo):'custo compra '+money(e.custoCompra??e.custo)+(e.custoMedioNovo!=null?' · custo médio '+money(e.custoAnterior)+' → '+money(e.custoMedioNovo):'')+(e.fornecedor?' · '+esc(e.fornecedor):'')}</div></div>`).join(''):'Nenhuma entrada registrada.';
 }
 
 $('listaEstoque').addEventListener('click',function(e){
