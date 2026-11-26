@@ -3027,19 +3027,27 @@ async function climaRegistrarAutomatico(forcar=false){
   if(MODO_DEMO||!sb||!usuarioNuvem||!lojaIdNuvem)return;
   try{
     climaSetStatus('🌦️ Consultando o clima de '+CLIMA_LOJA.cidade+'/'+CLIMA_LOJA.estado+'...');
-    const ultimo=await climaUltimoRegistro();
-    if(!forcar && ultimo && ultimo.origem==='automatico'){
-      const idade=Date.now()-new Date(ultimo.data_hora).getTime();
-      if(Number.isFinite(idade)&&idade>=0&&idade<55*60*1000){
-        climaRender(ultimo);
-        climaSetStatus('✅ Clima já registrado nesta hora. Último registro: '+new Date(ultimo.data_hora).toLocaleString('pt-BR'),'ok');
-        return;
-      }
+    const instanteColeta=new Date();
+    const inicioHora=new Date(instanteColeta); inicioHora.setUTCMinutes(0,0,0);
+    const fimHora=new Date(inicioHora.getTime()+3600000);
+    const consultarHora=async()=>{
+      const {data,error}=await sb.from('historico_clima').select('*')
+        .eq('loja_id',lojaIdNuvem).eq('origem','automatico')
+        .gte('data_hora',inicioHora.toISOString()).lt('data_hora',fimHora.toISOString())
+        .order('data_hora',{ascending:false}).limit(1).maybeSingle();
+      if(error)throw error;
+      return data;
+    };
+    const ultimo=await consultarHora();
+    if(ultimo){
+      climaRender(ultimo);
+      climaSetStatus('✅ Clima já registrado nesta hora: '+new Date(ultimo.data_hora).toLocaleString('pt-BR'),'ok');
+      return;
     }
     const c=await climaBuscarAPI();
     const payload={
       loja_id:lojaIdNuvem,
-      data_hora:new Date().toISOString(),
+      data_hora:instanteColeta.toISOString(),
       cidade:CLIMA_LOJA.cidade,
       estado:CLIMA_LOJA.estado,
       temperatura:c.temperatura,
@@ -3054,6 +3062,14 @@ async function climaRegistrarAutomatico(forcar=false){
       corrigido:false
     };
     const {data,error}=await sb.from('historico_clima').insert(payload).select().single();
+    if(error?.code==='23505'){
+      const existente=await consultarHora();
+      if(existente){
+        climaRender(existente);
+        climaSetStatus('✅ Clima já registrado nesta hora: '+new Date(existente.data_hora).toLocaleString('pt-BR'),'ok');
+        return;
+      }
+    }
     if(error)throw error;
     climaRender(data);
     climaSetStatus('✅ Clima registrado no Supabase em '+new Date(data.data_hora).toLocaleString('pt-BR')+'.','ok');
