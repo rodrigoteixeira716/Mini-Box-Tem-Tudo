@@ -517,6 +517,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueAtual">Estoque atual</button>
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueEntradas">Últimas entradas</button>
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueReposicao">Lista de reposição</button>
+      <button class="sidebarSub" data-go-tab="estoque" data-target="ancConferencia">🔎 Conferência rápida</button>
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueInventario">Inventário de estoque</button>
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueConsumo">Retirada para consumo</button>
       <button class="sidebarSub" data-go-tab="estoque" data-target="ancEstoqueVencimentos">Controle de vencimentos</button>
@@ -1040,6 +1041,25 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     <button id="limparCompradosReposicaoBtn" class="btn gray" type="button" style="width:100%;margin-top:10px">🧹 REMOVER ITENS JÁ COMPRADOS</button>
   </div>
 
+  <div class="card">
+    <h2 id="ancConferencia">🔎 Conferência rápida de estoque</h2>
+    <div class="note">Consulte e corrija um produto por vez, sem gerar vendas ou compras. Ajustes exclusivos para administradores.</div>
+    <button id="cfScan" class="btn primary scan" style="margin-top:12px" type="button">📷 ESCANEAR PRODUTO</button>
+    <button id="cfStop" class="btn gray hidden" type="button">Fechar câmera</button><div id="cfReader"></div>
+    <label> Código de barras ou nome</label><input id="cfBusca" placeholder="Escaneie ou pesquise" autocomplete="off">
+    <div id="cfResultados" style="max-height:220px;overflow:auto"></div>
+    <div id="cfMsg" class="msg" role="status">Selecione um produto.</div>
+    <div id="cfDetalhe" class="hidden">
+      <h3 id="cfNome"></h3><div id="cfCodigo" class="small"></div>
+      <div class="grid2"><div class="metric"><small>Estoque atual</small><b id="cfEstoque"></b></div><div class="metric"><small>Estoque mínimo</small><b id="cfMinimo"></b></div><div class="metric"><small>Venda</small><b id="cfPreco"></b></div><div class="metric"><small>Custo</small><b id="cfCusto"></b></div></div>
+      <div id="cfEdicao"><label>Quantidade física encontrada</label><input id="cfQtd" type="number" min="0" step="1" inputmode="numeric"><div id="cfDif" class="msg"></div>
+      <label>Motivo</label><select id="cfMotivo"><option value="">Selecione...</option><option>Contagem física</option><option>Produto vencido</option><option>Produto danificado</option><option>Perda ou extravio</option><option>Erro de lançamento</option><option>Outro motivo</option></select>
+      <label>Observação</label><input id="cfObs" maxlength="250" placeholder="Detalhes do ajuste">
+      <button id="cfSalvar" class="btn green" style="width:100%;margin-top:12px" type="button">CONFIRMAR AJUSTE</button></div>
+      <button id="cfProximo" class="btn gray" style="width:100%;margin-top:8px" type="button">PRÓXIMO PRODUTO</button>
+    </div>
+    <hr><h3>Histórico de ajustes</h3><div id="cfResumo" class="small"></div><input id="cfFiltro" placeholder="Filtrar histórico por produto, motivo ou operador"><div id="cfHistorico" style="max-height:380px;overflow:auto"></div>
+  </div>
   <div class="card">
     <h2 id="ancEstoqueInventario">📦 Inventário de estoque</h2>
     <div class="note">Confira o estoque físico sem alterar o sistema durante a contagem. O estoque só será corrigido quando você tocar em <b>Finalizar inventário</b> e confirmar.</div>
@@ -1799,6 +1819,9 @@ function ativarMoedaAutomatica(id){
 ['caixaFundo','caixaDinheiro','caixaPix','caixaPixQr','caixaDebito','caixaCredito','caixaOutros','editCaixaFundo','editCaixaDinheiro','editCaixaPix','editCaixaPixQr','editCaixaDebito','editCaixaCredito','editCaixaOutros'].forEach(ativarMoedaAutomatica);
 
 let produtos={}, vendas=[], entradas=[], fechamentos=[], maquinas=[], usuarios=[], clientes=[], fiados=[], listaReposicao=[], inventarioAtual=null, saidasConsumo=[], vencimentos=[], combos=[], carrinho=[], metasFaturamento={};
+let cfSelecionado=null,cfBase=null,cfCamera=null,cfOcupado=false,cfAbrindo=false;
+let ajustesConferencia=[];
+try{ajustesConferencia=JSON.parse(localStorage.getItem("MB_AJUSTES_CONFERENCIA")||"[]");if(!Array.isArray(ajustesConferencia))ajustesConferencia=[];}catch(e){}
 let caixaConfig={ativo:true,hora:'22:00'};
 let scanner=null, produtoEditando=null;
 let leituraCandidata='', leituraRepeticoes=0, ultimaLeituraEm=0, scannerProcessando=false;
@@ -1853,6 +1876,7 @@ migrarProdutos();
 
 function persist(sincronizar=true){
   if(MODO_DEMO)return;
+  localStorage.setItem("MB_AJUSTES_CONFERENCIA",JSON.stringify(ajustesConferencia));
   localStorage.setItem(PK,JSON.stringify(produtos));
   localStorage.setItem(VK,JSON.stringify(vendas));
   localStorage.setItem(EK,JSON.stringify(entradas));
@@ -1878,6 +1902,7 @@ function demoDataKey(diasAtras=0){
   const d=new Date();d.setDate(d.getDate()-diasAtras);return chaveDataLocal(d);
 }
 function carregarDadosDemo(){
+  ajustesConferencia=[];
   const codigos=['7891000000011','7891000000028','7891000000035','MBT-0004','MBT-0005','MBT-0006'];
   produtos={
     [codigos[0]]:{nome:'Refrigerante Cola 2L',preco:11.00,custo:7.20,estoque:18,minimo:6},
@@ -1940,7 +1965,7 @@ function aplicarBloqueiosDemo(){
   document.body.classList.add('modo-demo');
   if($('demoBanner'))$('demoBanner').classList.remove('hidden');
   // Campos de cadastro/operação ficam visíveis, porém somente leitura.
-  const liberarIds=new Set(['buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
+  const liberarIds=new Set(['cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
   document.querySelectorAll('#appMain input,#appMain textarea').forEach(el=>{
     if(!liberarIds.has(el.id))el.disabled=true;
   });
@@ -1962,6 +1987,7 @@ function limparBloqueiosDemo(){
 }
 
 function restaurarDadosLocaisAposDemo(){
+  try{ajustesConferencia=JSON.parse(localStorage.getItem("MB_AJUSTES_CONFERENCIA")||"[]");}catch(e){ajustesConferencia=[];}
   try{produtos=JSON.parse(localStorage.getItem(PK)||'{}')||{}}catch(e){produtos={}}
   try{vendas=JSON.parse(localStorage.getItem(VK)||'[]')||[]}catch(e){vendas=[]}
   try{entradas=JSON.parse(localStorage.getItem(EK)||'[]')||[]}catch(e){entradas=[]}
@@ -2067,6 +2093,7 @@ function atualizarCloudStatus(texto,tipo=''){
 function estadoLocal(){
   return {
     schema:13.54,
+    ajustesConferencia,
     produtos,
     vendas,
     entradas,
@@ -2094,6 +2121,7 @@ function aplicarEstadoNuvem(d){
   if(!d || typeof d!=='object')return;
   aplicandoNuvem=true;
   try{
+    ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];
     produtos=d.produtos && typeof d.produtos==='object' && !Array.isArray(d.produtos)?d.produtos:{};
     vendas=Array.isArray(d.vendas)?d.vendas:[];
     entradas=Array.isArray(d.entradas)?d.entradas:[];
@@ -6559,14 +6587,14 @@ $('csvBtn').addEventListener('click',function(){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='mini-box-vendas.csv';a.click();
 });
 $('backupBtn').addEventListener('click',function(){
-  const dados={versao:'13.5.5.26',ps:produtos,vs:vendas,entradas,fechamentos,maquinas,usuarios,clientes,fiados,listaReposicao,inventarioAtual,saidasConsumo,vencimentos,combos,caixaConfig};
+  const dados={versao:'13.5.5.26',ajustesConferencia,ps:produtos,vs:vendas,entradas,fechamentos,maquinas,usuarios,clientes,fiados,listaReposicao,inventarioAtual,saidasConsumo,vencimentos,combos,caixaConfig};
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:'application/json'}));a.download='backup-mini-box-v13-5-5-24.json';a.click();
 });
 $('restoreBtn').addEventListener('click',function(){
   const input=document.createElement('input');input.type='file';input.accept='.json';
   input.onchange=()=>{if(!input.files[0])return;const r=new FileReader();r.onload=()=>{
     try{
-      const d=JSON.parse(r.result);produtos=d.ps||d.produtos||{};vendas=d.vs||d.vendas||[];entradas=d.entradas||[];fechamentos=d.fechamentos||[];maquinas=d.maquinas||[];
+      const d=JSON.parse(r.result);ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];produtos=d.ps||d.produtos||{};vendas=d.vs||d.vendas||[];entradas=d.entradas||[];fechamentos=d.fechamentos||[];maquinas=d.maquinas||[];
       if(Array.isArray(d.usuarios) && d.usuarios.length)usuarios=d.usuarios;
       clientes=Array.isArray(d.clientes)?d.clientes:[];
       fiados=Array.isArray(d.fiados)?d.fiados:[];
@@ -6589,7 +6617,7 @@ if(!Array.isArray(fiados))fiados=[];
 });
 $('apagarBtn').addEventListener('click',function(){
   if(confirm('Apagar TODOS os dados comerciais do Mini Box (produtos, vendas, estoque, máquinas, clientes, fiados e fechamentos)?\n\nA conta de login na nuvem será preservada. Faça backup antes.')){
-    produtos={};vendas=[];entradas=[];fechamentos=[];maquinas=[];clientes=[];fiados=[];listaReposicao=[];inventarioAtual=null;saidasConsumo=[];vencimentos=[];combos=[];carrinho=[];persist();renderCarrinho();atualizarTudo();
+    ajustesConferencia=[];produtos={};vendas=[];entradas=[];fechamentos=[];maquinas=[];clientes=[];fiados=[];listaReposicao=[];inventarioAtual=null;saidasConsumo=[];vencimentos=[];combos=[];carrinho=[];persist();renderCarrinho();atualizarTudo();
   }
 });
 
@@ -6703,6 +6731,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('alertaEstoqueOv
 // ===== FIM CENTRAL DE ALERTAS =====
 
 const DEMO_WRITE_SELECTORS=[
+  '#cfSalvar',
   '#gerarCodigoProdutoBtn','#scanBtn','#addBtn','#finalizarBtn','#salvarClienteBtn','#cancelarClienteBtn','#salvarProdutoBtn','#cancelarProdutoBtn','#registrarEntradaBtn','#adicionarReposicaoBtn','#limparCompradosReposicaoBtn','.reposicaoComprado','.reposicaoExcluir',
   '#salvarCaixaBtn','#salvarConfigCaixaBtn','#ativarPushCaixaBtn','#testarPushCaixaBtn','#desativarPushCaixaBtn','#sincronizarAgoraBtn','#enviarLocalNuvemBtn',
   '#alterarMinhaSenhaBtn','#salvarFuncionarioBtn','#cancelarFuncionarioBtn','#salvarMaquinaBtn','#cancelarMaquinaBtn','#restoreBtn','#apagarBtn',
@@ -6762,7 +6791,51 @@ if($('limparPdvPedido'))$('limparPdvPedido').addEventListener('click',()=>{if(!c
 if($('pdvIrPagamento'))$('pdvIrPagamento').addEventListener('click',()=>{if(!carrinho.length){alert('Adicione pelo menos um produto.');return;}if(!abrirAbaSidebar('venda'))return;mostrarSomenteFuncao('venda','ancVendaItens');document.querySelectorAll('.sidebarSub').forEach(b=>b.classList.toggle('active',b.dataset.goTab==='venda'&&b.dataset.target==='ancVendaAdicionar'));renderCarrinho();setTimeout(()=>$('pagamento')?.scrollIntoView({behavior:'smooth',block:'center'}),100);});
 // ===== FIM PDV CARDAPIO =====
 
-function atualizarTudo(){renderPainel();renderAlertasEstoque();renderPdvCardapio();renderProdutos();renderCombos();renderCardapio();renderEstoque();preencherSelectReposicao();renderListaReposicao();renderInventario();renderConsumos();renderVencimentos();renderVendas();renderCaixa();preencherSelectEntrada();renderMaquinas();renderFuncionarios();renderFiados();preencherClientesFiado();atualizarAreaTarifa();renderLembreteCaixa();if(MODO_DEMO)setTimeout(()=>aplicarBloqueiosDemo(),0);}
+// Conferência rápida: histórico separado das compras e vendas.
+function cfPermitido(){return !!usuarioAtual()&&podeAcessar('estoque');}
+function cfMensagem(t,classe=''){ $('cfMsg').textContent=t;$('cfMsg').className='msg '+classe; }
+function cfHistorico(){
+ const box=$('cfHistorico');if(!box)return;
+ const filtro=$('cfFiltro').value.toLowerCase();
+ const arr=(MODO_DEMO?[]:ajustesConferencia).filter(x=>[x.nome,x.codigo,x.motivo,x.operador,x.obs].join(' ').toLowerCase().includes(filtro));
+ $('cfResumo').textContent=arr.length+' ajuste(s) • '+arr.reduce((a,x)=>a+Math.abs(x.novo-x.anterior),0)+' unidades divergentes';
+ box.innerHTML=arr.slice().reverse().map(x=>'<div class="item"><b>'+esc(x.nome)+'</b> — '+x.anterior+' → '+x.novo+' un.<div class="small">'+esc(new Date(x.data).toLocaleString('pt-BR'))+' · '+esc(x.operador)+' · '+esc(x.motivo)+' '+esc(x.obs||'')+'</div></div>').join('')||'Nenhum ajuste registrado.';
+ if(cfSelecionado&&(!produtos[cfSelecionado]||Number(produtos[cfSelecionado].estoque)!==cfBase)){cfMensagem('O estoque mudou. Selecione o produto novamente antes de corrigir.','err');$('cfSalvar').disabled=true;}
+}
+function cfLimpar(){cfSelecionado=null;cfBase=null;$('cfDetalhe').classList.add('hidden');$('cfBusca').value='';$('cfResultados').replaceChildren();$('cfBusca').focus();}
+function cfEscolher(c){if(!cfPermitido()||cfOcupado)return;const p=Object.hasOwn(produtos,c)?produtos[c]:null;if(!p){cfLimpar();cfMensagem('Produto não cadastrado: '+c,'err');return;}
+ cfSelecionado=c;cfBase=Number(p.estoque);$('cfNome').textContent=p.nome+(p.ativo===false?' (inativo)':'');$('cfCodigo').textContent=c;$('cfEstoque').textContent=cfBase+' un.';$('cfMinimo').textContent=num(p.minimo)+' un.';$('cfPreco').textContent=money(p.preco);$('cfCusto').textContent=money(p.custo);$('cfQtd').value='';$('cfMotivo').value='';$('cfObs').value='';$('cfResultados').replaceChildren();$('cfDetalhe').classList.remove('hidden');$('cfEdicao').classList.toggle('hidden',!ehAdmin()||MODO_DEMO);$('cfSalvar').disabled=false;cfDiferenca();cfMensagem('Produto localizado. Confira a quantidade física.','ok');
+}
+function cfDiferenca(){const v=$('cfQtd').value;const d=Number(v)-cfBase;$('cfDif').textContent=v===''?'Informe a quantidade contada.':d===0?'Sem divergência': 'Diferença: '+(d>0?'+':'')+d+' un.';}
+function cfPesquisar(){if(!cfPermitido()||cfOcupado)return;const q=$('cfBusca').value.trim().toLowerCase();const box=$('cfResultados');box.replaceChildren();if(!q)return;const ex=Object.keys(produtos).find(c=>c.toLowerCase()===q);if(ex){cfEscolher(ex);return;}Object.entries(produtos).filter(([c,p])=>(c+' '+p.nome).toLowerCase().includes(q)).slice(0,40).forEach(([c,p])=>{const b=document.createElement('button');b.type='button';b.className='btn gray';b.style.cssText='display:block;width:100%;text-align:left;margin:5px 0';b.textContent=p.nome+' · '+p.estoque+' un.';b.onclick=()=>cfEscolher(c);box.append(b);});if(!box.children.length)box.textContent='Nenhum produto encontrado.';}
+async function cfFecharCamera(){const cam=cfCamera;if(!cam)return;cfCamera=null;try{await cam.stop();}catch(e){}try{await cam.clear();}catch(e){}$('cfStop').classList.add('hidden');}
+async function cfEscanear(){if(!cfPermitido()||cfOcupado||cfAbrindo)return;cfAbrindo=true;try{await cfFecharCamera();await pararScanner();if(typeof inventarioScanner!=='undefined'&&inventarioScanner){try{await inventarioScanner.stop();}catch(e){}}if(typeof Html5Qrcode==='undefined')throw Error('Leitor indisponível.');const cam=new Html5Qrcode('cfReader');cfCamera=cam;$('cfStop').classList.remove('hidden');let lido=false;await cam.start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(h*.45)})},async txt=>{if(lido||cfCamera!==cam)return;lido=true;await cfFecharCamera();if(!cfPermitido())return;cfEscolher(normalizarCodigoLido(txt));beep();},()=>{});if(cfCamera!==cam){try{await cam.stop();}catch(e){}}}catch(e){await cfFecharCamera();cfMensagem('Não foi possível abrir a câmera. Use a busca manual.','err');}finally{cfAbrindo=false;}}
+async function cfSalvar(){
+ if(cfOcupado||!cfPermitido()||!ehAdmin()||MODO_DEMO)return;
+ const c=cfSelecionado,p=produtos[c],v=$('cfQtd').value,q=Number(v),motivo=$('cfMotivo').value,obs=$('cfObs').value.trim();
+ if(!p||Number(p.estoque)!==cfBase)return cfMensagem('Estoque alterado. Selecione novamente.','err');
+ if(v===''||!Number.isSafeInteger(q)||q<0||!motivo||(motivo==='Outro motivo'&&!obs))return cfMensagem('Informe quantidade inteira não negativa e motivo (detalhe obrigatório para Outro).','err');
+ if(q===cfBase)return cfMensagem('Sem divergência. Nenhum ajuste necessário.','ok');
+ if(!confirm('Corrigir '+p.nome+' de '+cfBase+' para '+q+' unidades?'))return;
+ cfOcupado=true;$('cfSalvar').disabled=true;
+ try{
+  if(!sb||!lojaIdNuvem||!navigator.onLine)throw Error('Conecte-se à nuvem antes de ajustar.');
+  const loja=lojaIdNuvem,operador=usuarioAtual(),base=cfBase;
+  const {data:r,error}=await sb.from('app_state').select('dados,updated_at').eq('loja_id',loja).single();if(error)throw error;
+  if(!r?.dados?.produtos?.[c]||Number(r.dados.produtos[c].estoque)!==base||Number(produtos[c]?.estoque)!==base)throw Error('Estoque mudou na nuvem. Sincronize e confira novamente.');
+  if(loja!==lojaIdNuvem||operador.id!==usuarioAtual()?.id||!ehAdmin())throw Error('Sessão alterada.');
+  // Não sobrescrever alterações locais pendentes nem outros campos do servidor.
+  const local=estadoLocal();for(const k of ['produtos','vendas','entradas','fechamentos','maquinas','clientes','fiados','listaReposicao','inventarioAtual','saidasConsumo','vencimentos','combos']){if(cfCanon(local[k])!==cfCanon(r.dados[k]??(Array.isArray(local[k])?[]:null)))throw Error('Existem diferenças entre este aparelho e a nuvem. Sincronize antes de ajustar.');}
+  const registro={id:crypto.randomUUID?.()||Date.now()+'_'+Math.random(),codigo:c,nome:p.nome,anterior:base,novo:q,motivo,obs,data:new Date().toISOString(),operador:operador.nome||operador.email,operadorId:operador.id};
+  const dados={...r.dados,produtos:{...r.dados.produtos,[c]:{...r.dados.produtos[c],estoque:q}},ajustesConferencia:[...(Array.isArray(r.dados.ajustesConferencia)?r.dados.ajustesConferencia:[]),registro]};
+  const agora=new Date().toISOString();const res=await sb.from('app_state').update({dados,updated_at:agora,updated_by:operador.id}).eq('loja_id',loja).eq('updated_at',r.updated_at).select('updated_at');if(res.error)throw res.error;if(!res.data?.length)throw Error('Outra alteração ocorreu na nuvem. Confira novamente.');
+  if(loja===lojaIdNuvem&&usuarioAtual()?.id===operador.id){if(Number(produtos[c]?.estoque)===base)produtos[c].estoque=q;if(!ajustesConferencia.some(x=>x.id===registro.id))ajustesConferencia.push(registro);persist(false);cfBase=q;atualizarTudo();cfLimpar();cfMensagem('Ajuste salvo na nuvem. Pode conferir o próximo produto.','ok');beep();}
+ }catch(e){cfMensagem('Não foi possível confirmar: '+(e.message||e),'err');}finally{cfOcupado=false;$('cfSalvar').disabled=false;}
+}
+function cfCanon(x){if(Array.isArray(x))return '['+x.map(cfCanon).join(',')+']';if(x&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+cfCanon(x[k])).join(',')+'}';return JSON.stringify(x);}
+$('cfBusca').addEventListener('input',cfPesquisar);$('cfBusca').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();cfPesquisar();}});$('cfQtd').addEventListener('input',cfDiferenca);$('cfFiltro').addEventListener('input',cfHistorico);$('cfScan').onclick=cfEscanear;$('cfStop').onclick=cfFecharCamera;$('cfSalvar').onclick=cfSalvar;$('cfProximo').onclick=()=>{if(!cfOcupado){cfLimpar();cfMensagem('Selecione o próximo produto.');}};
+ document.addEventListener('click',e=>{if(e.target.closest('.sidebarSub,.sidebarMain,.sidebarSectionOnly')&&!e.target.closest('[data-target="ancConferencia"]'))cfFecharCamera();});document.addEventListener('visibilitychange',()=>{if(document.hidden)cfFecharCamera();});window.addEventListener('pagehide',cfFecharCamera);
+function atualizarTudo(){cfHistorico();renderPainel();renderAlertasEstoque();renderPdvCardapio();renderProdutos();renderCombos();renderCardapio();renderEstoque();preencherSelectReposicao();renderListaReposicao();renderInventario();renderConsumos();renderVencimentos();renderVendas();renderCaixa();preencherSelectEntrada();renderMaquinas();renderFuncionarios();renderFiados();preencherClientesFiado();atualizarAreaTarifa();renderLembreteCaixa();if(MODO_DEMO)setTimeout(()=>aplicarBloqueiosDemo(),0);}
 renderComboEdicao();renderCarrinho();iniciarAutenticacao();
 });
 </script>
