@@ -1167,7 +1167,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <div class="msg">Margem líquida<br><b id="rpMargem">0,00%</b></div><div class="msg">Mais vendido<br><b id="rpTop">—</b></div>
     </div>
     <div id="rpResumo" class="msg" style="margin-top:10px"></div>
-    <h3 id="ancRelatoriosResumo" style="margin-top:18px">📊 Resumo financeiro do período</h3><div id="rpFinanceiroResumo" class="rpFinanceiroResumo"></div><h3 id="ancRelatoriosPagamentos" style="margin-top:18px">💳 Métodos de Pagamento</h3>
+    <h3 id="ancRelatoriosResumo" style="margin-top:18px">📊 Resumo financeiro do período</h3><div id="rpFinanceiroResumo" class="rpFinanceiroResumo"></div><div class="rpFinanceiroCard" style="border-left-color:#7956a8;margin-bottom:10px"><label for="rpDizimoSemanal" class="rfLabel">Dízimo semanal (R$) — opcional</label><input id="rpDizimoSemanal" type="text" inputmode="decimal" autocomplete="off" placeholder="" maxlength="18"><div class="rfMeta">Preenchimento manual, apenas informativo. Não altera o caixa ou o lucro.</div></div><button id="rpCompartilharFinanceiro" type="button" class="btn primary" style="width:100%;margin:4px 0 10px">📲 COMPARTILHAR RELATÓRIO POR PERÍODO</button><h3 id="ancRelatoriosPagamentos" style="margin-top:18px">💳 Métodos de Pagamento</h3>
     <div class="small">Valores brutos vendidos em cada forma de pagamento dentro dos filtros selecionados. Pagamentos divididos são separados corretamente entre as formas. O card de tarifas mostra o total descontado pelas maquininhas e o líquido estimado que entra na conta. O card de lucro real soma o lucro de todas as vendas filtradas, descontando custo dos produtos e tarifas registradas.</div>
     <div id="rpMetodosPagamento" class="paymentMethodsGrid"></div>
     <div id="rpMetodosTotal" class="msg" style="margin-top:10px"></div>
@@ -5926,6 +5926,27 @@ function compartilharVenda(index){
   if(!Number.isInteger(index)||index<0||index>=vendas.length){alert('Venda não encontrada.');return;}
   compartilharTexto('Venda - Mini Box Tem Tudo',textoVenda(vendas[index]));
 }
+// Dízimo semanal: valor informativo, sem persistência financeira.
+function rpDizimoTexto(){
+  const campo=$('rpDizimoSemanal'),valor=campo.value.trim();
+  if(!valor)return '';
+  if(!/^\d+(?:[.,]\d{1,2})?$/.test(valor)){
+    alert('Informe um valor válido para o dízimo semanal, por exemplo 10,50, ou deixe em branco.');campo.focus();return null;
+  }
+  const n=Number(valor.replace(',','.'));
+  if(!Number.isFinite(n)||n<0)return null;
+  return money(n);
+}
+$('rpCompartilharFinanceiro').addEventListener('click',function(){
+  const dizimo=rpDizimoTexto();if(dizimo===null)return;
+  renderRelatorioPeriodo();
+  const cards=Array.from($('rpFinanceiroResumo').querySelectorAll('.rpFinanceiroCard')).map(c=>c.querySelector('.rfLabel').textContent+': '+c.querySelector('.rfValue').textContent);
+  compartilharTexto('Relatório por período - Mini Box Tem Tudo',[
+    '📊 Mini Box Tem Tudo','Relatório por período',$('rpResumo').textContent,'',...cards,'Dízimo semanal: '+dizimo,'','Vendas: '+$('rpQtd').textContent,'Unidades vendidas: '+$('rpUnidades').textContent,'Ticket médio: '+$('rpTicket').textContent,'Margem líquida: '+$('rpMargem').textContent,'Mais vendido: '+$('rpTop').textContent
+  ].join('\n'));
+});
+// Limpa o valor manual quando o usuário troca os filtros, evitando reutilização acidental.
+['rpPreset','rpDataIni','rpDataFim','rpHoraIni','rpHoraFim','rpPagamento','rpProduto','rpOperador'].forEach(id=>$(id).addEventListener('change',()=>{$('rpDizimoSemanal').value='';}));
 $('compartilharResumoBtn').addEventListener('click',function(){
   const periodo=$('filtroPeriodo').value,lista=vendasDoPeriodo(periodo);
   const fat=lista.reduce((s,v)=>s+num(v.t),0),lucro=lista.reduce((s,v)=>s+lucroVenda(v),0),recebFiado=periodo==='personalizado'?pagamentosFiadoTodos().filter(p=>{const d=new Date(p.d||p.data||p.criadoEm);if(Number.isNaN(d.getTime()))return false;const k=rpISOData(d),di=$('resumoDataIni').value,df=$('resumoDataFim').value;return (!di||k>=di)&&(!df||k<=df);}):pagamentosFiadoDoPeriodo(periodo),vendasRecebidas=lista.filter(v=>v.p!=='Fiado'),taxas=vendasRecebidas.reduce((s,v)=>s+taxaVenda(v),0)+recebFiado.reduce((s,p)=>s+num(p.taxaValor),0),liquido=vendasRecebidas.reduce((s,v)=>s+liquidoVenda(v),0)+recebFiado.reduce((s,p)=>s+num(p.liquido!=null?p.liquido:(num(p.valor)-num(p.taxaValor))),0),top=topProduto(lista);
