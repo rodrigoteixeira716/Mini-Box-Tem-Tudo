@@ -176,6 +176,7 @@ hr{border:0;border-top:1px solid #eee;margin:14px 0}
 .demoLoginDivider{display:flex;align-items:center;gap:10px;margin:16px 0;color:#777;font-size:12px;font-weight:700}.demoLoginDivider:before,.demoLoginDivider:after{content:"";height:1px;background:#ddd;flex:1}
 .demoBanner{position:sticky;top:0;z-index:999;background:#fff3cd;border:1px solid #ffda6a;color:#664d03;border-radius:10px;padding:10px 12px;margin:0 0 12px;text-align:center;font-weight:800;box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .demoBanner small{display:block;font-weight:600;margin-top:3px}.demoLockNote{font-size:11px;color:#856404;margin-top:4px}
+body.modo-demo #rpDizimoCard{display:none!important}
 body.modo-demo input:disabled,body.modo-demo textarea:disabled{background:#f5f5f5;color:#555;opacity:.9}
 body.modo-demo button.demo-bloqueado{opacity:.55;cursor:not-allowed;filter:grayscale(.15)}
 
@@ -1167,7 +1168,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <div class="msg">Margem líquida<br><b id="rpMargem">0,00%</b></div><div class="msg">Mais vendido<br><b id="rpTop">—</b></div>
     </div>
     <div id="rpResumo" class="msg" style="margin-top:10px"></div>
-    <h3 id="ancRelatoriosResumo" style="margin-top:18px">📊 Resumo financeiro do período</h3><div id="rpFinanceiroResumo" class="rpFinanceiroResumo"></div><div class="rpFinanceiroCard" style="border-left-color:#7956a8;margin-bottom:10px"><label for="rpDizimoSemanal" class="rfLabel">Dízimo semanal (R$) — opcional</label><input id="rpDizimoSemanal" type="text" inputmode="decimal" autocomplete="off" placeholder="" maxlength="18"><div class="rfMeta">Preenchimento manual, apenas informativo. Não altera o caixa ou o lucro.</div></div><button id="rpCompartilharFinanceiro" type="button" class="btn primary" style="width:100%;margin:4px 0 10px">📲 COMPARTILHAR RELATÓRIO POR PERÍODO</button><h3 id="ancRelatoriosPagamentos" style="margin-top:18px">💳 Métodos de Pagamento</h3>
+    <h3 id="ancRelatoriosResumo" style="margin-top:18px">📊 Resumo financeiro do período</h3><div id="rpFinanceiroResumo" class="rpFinanceiroResumo"></div><div id="rpDizimoCard" class="rpFinanceiroCard" style="border-left-color:#7956a8;margin-bottom:10px"><label for="rpDizimoSemanal" class="rfLabel">Dízimo semanal (R$) — opcional</label><input id="rpDizimoSemanal" type="text" inputmode="decimal" autocomplete="off" placeholder="" maxlength="18"><label for="rpDizimoObservacao" class="rfLabel">Observação do dízimo semanal — opcional</label><textarea id="rpDizimoObservacao" rows="3" maxlength="1000" placeholder="" style="width:100%;min-height:84px;border:1px solid #d5d8dd;border-radius:10px;padding:10px 12px;font:inherit;resize:vertical"></textarea><div class="rfMeta">Preenchimento manual, apenas informativo. Não altera o caixa ou o lucro.</div></div><button id="rpCompartilharFinanceiro" type="button" class="btn primary" style="width:100%;margin:4px 0 10px">📲 COMPARTILHAR RELATÓRIO POR PERÍODO</button><h3 id="ancRelatoriosPagamentos" style="margin-top:18px">💳 Métodos de Pagamento</h3>
     <div class="small">Valores brutos vendidos em cada forma de pagamento dentro dos filtros selecionados. Pagamentos divididos são separados corretamente entre as formas. O card de tarifas mostra o total descontado pelas maquininhas e o líquido estimado que entra na conta. O card de lucro real soma o lucro de todas as vendas filtradas, descontando custo dos produtos e tarifas registradas.</div>
     <div id="rpMetodosPagamento" class="paymentMethodsGrid"></div>
     <div id="rpMetodosTotal" class="msg" style="margin-top:10px"></div>
@@ -1963,6 +1964,7 @@ function bloquearAcaoDemo(msg='Modo demonstração: esta ação está bloqueada.
 function aplicarBloqueiosDemo(){
   if(!MODO_DEMO)return;
   document.body.classList.add('modo-demo');
+  $('rpDizimoSemanal').value='';$('rpDizimoObservacao').value='';
   if($('demoBanner'))$('demoBanner').classList.remove('hidden');
   // Campos de cadastro/operação ficam visíveis, porém somente leitura.
   const liberarIds=new Set(['cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
@@ -5938,15 +5940,19 @@ function rpDizimoTexto(){
   return money(n);
 }
 $('rpCompartilharFinanceiro').addEventListener('click',function(){
-  const dizimo=rpDizimoTexto();if(dizimo===null)return;
+  const linhasDizimo=[];
+  if(!MODO_DEMO){
+    const dizimo=rpDizimoTexto();if(dizimo===null)return;
+    linhasDizimo.push('Dízimo semanal: '+dizimo,'Observação do dízimo: '+$('rpDizimoObservacao').value.trim());
+  }
   renderRelatorioPeriodo();
   const cards=Array.from($('rpFinanceiroResumo').querySelectorAll('.rpFinanceiroCard')).map(c=>c.querySelector('.rfLabel').textContent+': '+c.querySelector('.rfValue').textContent);
   compartilharTexto('Relatório por período - Mini Box Tem Tudo',[
-    '📊 Mini Box Tem Tudo','Relatório por período',$('rpResumo').textContent,'',...cards,'Dízimo semanal: '+dizimo,'','Vendas: '+$('rpQtd').textContent,'Unidades vendidas: '+$('rpUnidades').textContent,'Ticket médio: '+$('rpTicket').textContent,'Margem líquida: '+$('rpMargem').textContent,'Mais vendido: '+$('rpTop').textContent
+    '📊 Mini Box Tem Tudo','Relatório por período',$('rpResumo').textContent,'',...cards,...linhasDizimo,'','Vendas: '+$('rpQtd').textContent,'Unidades vendidas: '+$('rpUnidades').textContent,'Ticket médio: '+$('rpTicket').textContent,'Margem líquida: '+$('rpMargem').textContent,'Mais vendido: '+$('rpTop').textContent
   ].join('\n'));
 });
 // Limpa o valor manual quando o usuário troca os filtros, evitando reutilização acidental.
-['rpPreset','rpDataIni','rpDataFim','rpHoraIni','rpHoraFim','rpPagamento','rpProduto','rpOperador'].forEach(id=>$(id).addEventListener('change',()=>{$('rpDizimoSemanal').value='';}));
+['rpPreset','rpDataIni','rpDataFim','rpHoraIni','rpHoraFim','rpPagamento','rpProduto','rpOperador'].forEach(id=>$(id).addEventListener('change',()=>{$('rpDizimoSemanal').value='';$('rpDizimoObservacao').value='';}));
 $('compartilharResumoBtn').addEventListener('click',function(){
   const periodo=$('filtroPeriodo').value,lista=vendasDoPeriodo(periodo);
   const fat=lista.reduce((s,v)=>s+num(v.t),0),lucro=lista.reduce((s,v)=>s+lucroVenda(v),0),recebFiado=periodo==='personalizado'?pagamentosFiadoTodos().filter(p=>{const d=new Date(p.d||p.data||p.criadoEm);if(Number.isNaN(d.getTime()))return false;const k=rpISOData(d),di=$('resumoDataIni').value,df=$('resumoDataFim').value;return (!di||k>=di)&&(!df||k<=df);}):pagamentosFiadoDoPeriodo(periodo),vendasRecebidas=lista.filter(v=>v.p!=='Fiado'),taxas=vendasRecebidas.reduce((s,v)=>s+taxaVenda(v),0)+recebFiado.reduce((s,p)=>s+num(p.taxaValor),0),liquido=vendasRecebidas.reduce((s,v)=>s+liquidoVenda(v),0)+recebFiado.reduce((s,p)=>s+num(p.liquido!=null?p.liquido:(num(p.valor)-num(p.taxaValor))),0),top=topProduto(lista);
