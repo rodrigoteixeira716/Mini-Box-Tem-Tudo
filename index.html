@@ -506,6 +506,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     <div class="sidebarSubs">
       <button class="sidebarSub" data-go-tab="produtos" data-target="ancProdutosCadastro">Cadastrar produto</button>
       <button class="sidebarSub" data-go-tab="produtos" data-target="ancProdutosLista">Produtos cadastrados</button>
+      <button class="sidebarSub" data-go-tab="produtos" data-target="ancRentabilidade">📊 Análise de rentabilidade</button>
       <button class="sidebarSub" data-go-tab="produtos" data-target="ancProdutosDesativados">Produtos desativados</button>
       <button class="sidebarSub" data-go-tab="produtos" data-target="ancProdutosCombos">🎁 Combos</button>
     </div>
@@ -595,6 +596,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <div class="metric"><small>Total de vendas do dia</small><b id="dashTotalDia">R$ 0,00</b><span class="sub">Faturamento de hoje</span></div>
       <div class="metric"><small>Vendas no mês</small><b id="dashQtdMes">0</b><span class="sub">Quantidade de vendas</span></div>
     </div>
+    <div id="rentPainel" class="note" style="margin-top:12px;padding:12px"><b>📊 Rentabilidade dos produtos</b><div id="rentPainelResumo" class="small"></div><button id="rentAbrir" type="button" class="btn gray" style="margin-top:8px">Ver análise</button></div>
     <div id="metaFaturamentoCard" class="note" style="margin-top:14px;padding:16px">
       <div class="between" style="gap:10px;flex-wrap:wrap">
         <div><b style="font-size:18px">🎯 Meta de faturamento do mês</b><div id="metaMesLabel" class="small">Mês atual</div></div>
@@ -964,6 +966,15 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     <div id="resultadoBuscaProdutos" class="small"></div>
     <button id="abrirEtiquetasA4Btn" class="btn green" type="button" style="width:100%;margin:10px 0">📄 ETIQUETAS EM PDF A4</button>
     <div id="listaProdutos"></div>
+  </div>
+  <div class="card">
+    <h2 id="ancRentabilidade">📊 Central de Rentabilidade</h2>
+    <div class="note">Margem sobre o preço de venda normal, antes de taxas e despesas. Produtos ativos, inclusive sem estoque. Combos e promoções não entram nesta análise.</div>
+    <div class="grid2"><div><label for="rentMeta">Margem mínima (%)</label><input id="rentMeta" type="number" min="1" max="99" step="0.1" value="30"></div><div><label for="rentFiltro">Exibir</label><select id="rentFiltro"><option value="baixo">Abaixo da meta</option><option value="todos">Todos</option><option value="ok">Dentro da meta</option><option value="invalidos">Sem dados válidos</option></select></div></div>
+    <div class="searchBox"><span class="searchIcon">🔎</span><input id="rentBusca" placeholder="Buscar nome ou código"></div>
+    <div class="grid3" style="margin:12px 0"><div class="metric"><small>Abaixo da meta</small><b id="rentBaixo" style="color:#b42318">0</b></div><div class="metric"><small>Dentro da meta</small><b id="rentOk" style="color:#16733a">0</b></div><div class="metric"><small>Sem dados válidos</small><b id="rentInvalidos">0</b></div></div>
+    <div id="rentLista" class="listaRolavelPadrao"></div>
+    <div class="small">Meta ajustável nesta sessão. Preços sugeridos são arredondados para cima ao centavo; nenhum preço é alterado automaticamente.</div>
   </div>
   <div class="card">
     <h3 id="ancProdutosDesativados">⏸️ Produtos desativados</h3>
@@ -1983,7 +1994,7 @@ function aplicarBloqueiosDemo(){
   $('rpDizimoSemanal').value='';$('rpDizimoObservacao').value='';
   if($('demoBanner'))$('demoBanner').classList.remove('hidden');
   // Campos de cadastro/operação ficam visíveis, porém somente leitura.
-  const liberarIds=new Set(['buscaNumeroVenda','cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
+  const liberarIds=new Set(['rentBusca','rentMeta','buscaNumeroVenda','cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
   document.querySelectorAll('#appMain input,#appMain textarea').forEach(el=>{
     if(!liberarIds.has(el.id))el.disabled=true;
   });
@@ -4822,7 +4833,32 @@ function renderCardapio(){
   box.innerHTML=filtrados.length?filtrados.map(i=>`<div class="cardapioItem ${i.status.id==='esgotado'?'esgotado':''}"><div class="cardapioNome">${i.tipo==='combo'?'🎁 ':''}${esc(i.nome)}</div><span class="cardapioStatus ${i.status.classe}">${i.status.texto}</span><div class="cardapioPreco">${money(i.preco)}</div><div class="cardapioQtd">${i.q} ${i.tipo==='combo'?'combo(s)':'unidade(s)'} disponível(is)</div>${i.tipo==='combo'?`<div class="small" style="margin-top:7px">${esc(i.componentes||'')}</div>`:''}<div class="small" style="margin-top:6px">Código: ${esc(i.codigo)}</div></div>`).join(''):'<div class="msg">Nenhum item encontrado neste filtro.</div>';
 }
 
+function rentMargem(custo,preco){
+  if(custo===null||custo===undefined||custo===''||preco===null||preco===undefined||preco==='')return null;
+  const c=Number(custo),p=Number(preco);return Number.isFinite(c)&&Number.isFinite(p)&&c>=0&&p>0?(p-c)/p*100:null;
+}
+function rentMetaAtual(){const n=Number($('rentMeta').value);return Number.isFinite(n)&&n>=1&&n<=99?n:30;}
+function rentPct(n){return n.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';}
+function rentSugerido(c,m){return Math.ceil((Number(c)/(1-m/100))*100-1e-9)/100;}
+function rentDados(){return Object.entries(produtos).filter(([,p])=>p.ativo!==false).map(([c,p])=>({c,p,m:rentMargem(p.custo,p.preco)}));}
+function rentAviso(custo,preco){const m=rentMargem(custo,preco),meta=rentMetaAtual();return m!==null&&m<meta-1e-9?'<div class="msg err">⚠️ Margem abaixo da meta: '+rentPct(m)+' (meta '+rentPct(meta)+'). Preço sugerido: '+money(rentSugerido(custo,meta))+'</div>':'';}
+function renderRentabilidade(){
+ const meta=rentMetaAtual(),dados=rentDados(),baixo=dados.filter(x=>x.m!==null&&x.m<meta-1e-9),ok=dados.filter(x=>x.m!==null&&x.m>=meta-1e-9),invalidos=dados.filter(x=>x.m===null);
+ $('rentBaixo').textContent=baixo.length;$('rentOk').textContent=ok.length;$('rentInvalidos').textContent=invalidos.length;
+ $('rentPainel').classList.toggle('hidden',!podeAcessar('produtos'));
+ $('rentPainelResumo').textContent=baixo.length+' produto(s) abaixo de '+rentPct(meta)+' · '+invalidos.length+' sem dados válidos';
+ const filtro=$('rentFiltro').value,t=$('rentBusca').value.trim().toLowerCase();
+ const lista=(filtro==='baixo'?baixo:filtro==='ok'?ok:filtro==='invalidos'?invalidos:dados).filter(x=>(String(x.p.nome)+' '+x.c).toLowerCase().includes(t)).sort((a,b)=>(a.m??Infinity)-(b.m??Infinity));
+ $('rentLista').innerHTML=lista.map(({c,p,m})=>{const ruim=m!==null&&m<meta-1e-9,classe=m===null?'Sem dados':m<0?'Prejuízo':ruim?(m<20?'Crítica':'Abaixo da meta'):'Dentro da meta';return `<div class="item" style="border-left:4px solid ${m===null?'#999':ruim?'#dc2626':'#16a34a'};padding:12px;margin:8px 0;background:#f8f9fa;border-radius:10px"><div class="between"><b>${esc(p.nome)}</b><b style="color:${ruim?'#b42318':'#16733a'}">${m===null?'—':rentPct(m)}</b></div><div class="small">${esc(c)} · ${classe} · Estoque: ${num(p.estoque)} un.</div><div class="small">Custo ${money(p.custo)} · Venda ${money(p.preco)} · Lucro un. ${money(num(p.preco)-num(p.custo))}</div>${ruim?`<div class="msg">Preço sugerido: <b>${money(rentSugerido(p.custo,meta))}</b></div>`:''}${!MODO_DEMO?`<button type="button" class="btn blue action rentEditar" data-c="${esc(encodeURIComponent(c))}">Revisar preço</button>`:''}</div>`;}).join('')||'<div class="msg">Nenhum produto neste filtro.</div>';
+}
+$('rentMeta').addEventListener('input',renderRentabilidade);
+$('rentMeta').addEventListener('change',()=>{$('rentMeta').value=rentMetaAtual();renderRentabilidade();});
+$('rentBusca').addEventListener('input',renderRentabilidade);$('rentFiltro').addEventListener('change',renderRentabilidade);
+$('rentAbrir').addEventListener('click',()=>{if(abrirAbaSidebar('produtos')){mostrarSomenteFuncao('produtos','ancRentabilidade');abrirSubmenuDoBotao(document.querySelector('.sidebarMain[data-menu-tab="produtos"]'));document.querySelectorAll('.sidebarSub').forEach(b=>b.classList.toggle('active',b.dataset.target==='ancRentabilidade'));}});
+$('rentLista').addEventListener('click',e=>{const b=e.target.closest('.rentEditar');if(!b||MODO_DEMO||!podeAcessar('produtos'))return;const c=decodeURIComponent(b.dataset.c);if(!produtos[c])return;$('buscaProdutos').value='';renderProdutos();const edit=[...$('listaProdutos').querySelectorAll('.editProduto')].find(x=>decodeURIComponent(x.dataset.c)===c);if(edit){edit.click();$('produtoPreco').focus();}});
+
 function renderProdutos(){
+  renderRentabilidade();
   garantirCodigosCombos();
   const termo=String($('buscaProdutos')?.value||'').trim().toLowerCase();
 
@@ -5002,7 +5038,7 @@ function atualizarPreviewCustoMedioEntrada(){
   const custoAnterior=Math.max(0,num(p.custo));
   if(q<1 || custoNovo<=0){box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b>. Informe quantidade e custo desta compra para ver o novo custo médio.';return;}
   const novoCustoMedio=estoqueAnterior>0 ? ((estoqueAnterior*custoAnterior)+(q*custoNovo))/(estoqueAnterior+q) : custoNovo;
-  box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b> → após esta entrada: <b>'+money(novoCustoMedio)+'</b>';
+  box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b> → após esta entrada: <b>'+money(novoCustoMedio)+'</b>'+rentAviso(novoCustoMedio,p.preco);
 }
 
 $('entradaProdutoSelect').addEventListener('change',function(){
@@ -5084,6 +5120,7 @@ $('registrarEntradaBtn').addEventListener('click',function(){
 
     $('entradaMsg').innerHTML='<div class="msg ok">✅ Entrada registrada com sucesso!<br><b>'+esc(p.nome)+'</b>: '+estoqueAnterior+' → <b>'+p.estoque+' un.</b><br>Custo desta compra: <b>'+money(custo)+'</b> · custo médio: <b>'+money(custoAnterior)+'</b> → <b>'+money(p.custo)+'</b></div>';
 
+    $('entradaMsg').innerHTML+=rentAviso(p.custo,p.preco);
     atualizarTudo();
     beep();
   }catch(err){
