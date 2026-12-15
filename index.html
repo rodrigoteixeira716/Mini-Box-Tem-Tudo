@@ -1144,6 +1144,7 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     </div>
     <div id="topPeriodo" class="msg"></div>
     <button id="compartilharResumoBtn" class="btn primary" type="button" style="width:100%;margin:10px 0 4px">📲 COMPARTILHAR RESUMO DO PERÍODO</button>
+    <label for="buscaNumeroVenda">Buscar venda por número ou observação</label><input id="buscaNumeroVenda" placeholder="Ex.: #550 ou encomenda">
     <div id="listaVendas"></div>
   </div>
 
@@ -1492,8 +1493,10 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <input id="confirmarValorRecebido" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00">
       <div id="confirmarTroco" class="msg">Troco: <b>R$ 0,00</b></div>
     </div>
-    <label>Observação da venda (opcional)</label>
+    <label>Justificativa de diferença no valor (quando houver)</label>
     <input id="confirmarVendaObs" placeholder="Ex.: desconto, arredondamento, cobrança corrigida">
+    <label for="notaVendaNova">Observação da venda (opcional)</label>
+    <textarea id="notaVendaNova" maxlength="500" rows="3" style="width:100%;padding:10px;border:1px solid #d5d8dd;border-radius:10px;font:inherit" placeholder="Ex.: encomenda, detalhe do atendimento"></textarea>
     <div id="confirmarVendaPagamento" class="small"></div>
     <div class="grid2" style="margin-top:12px">
       <button id="confirmarRegistrarVendaBtn" class="btn green" type="button">✅ CONFIRMAR E REGISTRAR</button>
@@ -1875,8 +1878,19 @@ function migrarProdutos(){
 }
 migrarProdutos();
 
+var ultimoNumeroVenda=0;
+function numerarVendas(){
+  if(MODO_DEMO)return;
+  const usados=new Set();
+  for(const v of vendas){const n=Number(v.numeroVenda);if(Number.isSafeInteger(n)&&n>0)ultimoNumeroVenda=Math.max(ultimoNumeroVenda,n);}
+  const ordenadas=vendas.slice().sort((a,b)=>String(a.d||'').localeCompare(String(b.d||''))||String(a.id||'').localeCompare(String(b.id||'')));
+  for(const v of ordenadas){const n=Number(v.numeroVenda);if(Number.isSafeInteger(n)&&n>0&&!usados.has(n)){usados.add(n);continue;}v.numeroVenda=++ultimoNumeroVenda;usados.add(v.numeroVenda);}
+}
+function numeroVendaTexto(v){return MODO_DEMO?'#'+(vendas.indexOf(v)+1):v.numeroVenda?'#'+v.numeroVenda:'—';}
+try{ultimoNumeroVenda=Math.max(0,Number(localStorage.getItem('MB_ULTIMO_NUMERO_VENDA'))||0);}catch(e){}
 function persist(sincronizar=true){
   if(MODO_DEMO)return;
+  numerarVendas();localStorage.setItem("MB_ULTIMO_NUMERO_VENDA",String(ultimoNumeroVenda));
   localStorage.setItem("MB_AJUSTES_CONFERENCIA",JSON.stringify(ajustesConferencia));
   localStorage.setItem(PK,JSON.stringify(produtos));
   localStorage.setItem(VK,JSON.stringify(vendas));
@@ -1967,7 +1981,7 @@ function aplicarBloqueiosDemo(){
   $('rpDizimoSemanal').value='';$('rpDizimoObservacao').value='';
   if($('demoBanner'))$('demoBanner').classList.remove('hidden');
   // Campos de cadastro/operação ficam visíveis, porém somente leitura.
-  const liberarIds=new Set(['cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
+  const liberarIds=new Set(['buscaNumeroVenda','cfBusca','cfFiltro','buscaProdutoVenda','buscaEstoqueBaixo','buscaProdutos','buscaClientes','buscaFiados','filtroFiados','filtroPeriodo','relPeriodoPreset','relDataInicio','relDataFim','relHoraInicio','relHoraFim','relPagamento','relProduto','relOperador','caixaDataRef']);
   document.querySelectorAll('#appMain input,#appMain textarea').forEach(el=>{
     if(!liberarIds.has(el.id))el.disabled=true;
   });
@@ -2095,6 +2109,7 @@ function atualizarCloudStatus(texto,tipo=''){
 function estadoLocal(){
   return {
     schema:13.54,
+    ultimoNumeroVenda,
     ajustesConferencia,
     produtos,
     vendas,
@@ -2126,6 +2141,7 @@ function aplicarEstadoNuvem(d){
     ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];
     produtos=d.produtos && typeof d.produtos==='object' && !Array.isArray(d.produtos)?d.produtos:{};
     vendas=Array.isArray(d.vendas)?d.vendas:[];
+    ultimoNumeroVenda=Math.max(ultimoNumeroVenda,Number(d.ultimoNumeroVenda)||0);
     entradas=Array.isArray(d.entradas)?d.entradas:[];
     fechamentos=Array.isArray(d.fechamentos)?d.fechamentos:[];
     maquinas=Array.isArray(d.maquinas)?d.maquinas:[];
@@ -3884,7 +3900,7 @@ $('finalizarBtn').addEventListener('click',function(){
   $('confirmarTotalCalculado').textContent=money(total);
   $('confirmarValorCobrado').dataset.valorNumerico=total.toFixed(2);
   $('confirmarValorCobrado').value=total.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  $('confirmarVendaObs').value='';$('confirmarValorRecebido').value='';$('confirmarValorRecebido').dataset.valorNumerico='';
+  $('notaVendaNova').value='';$('confirmarVendaObs').value='';$('confirmarValorRecebido').value='';$('confirmarValorRecebido').dataset.valorNumerico='';
   const fsConfirm=formasSplit(pagamento), vsConfirm=valoresSplit();
   $('confirmarVendaPagamento').innerHTML='Pagamento: <b>'+esc(pagamento)+'</b>'+
     (fsConfirm?' · '+esc(fsConfirm[0])+': <b>'+money(vsConfirm[0])+'</b> · '+esc(fsConfirm[1])+': <b>'+money(vsConfirm[1])+'</b>':'')+
@@ -3998,6 +4014,7 @@ $('confirmarRegistrarVendaBtn').addEventListener('click',function(){
     t:Number(valorCobrado.toFixed(2)),
     diferencaCobrada:diferenca,
     observacao,
+    notaVenda:$('notaVendaNova').value.trim(),
     valorRecebidoDinheiro,
     trocoDinheiro,
     p:pagamento,
@@ -4016,6 +4033,7 @@ $('confirmarRegistrarVendaBtn').addEventListener('click',function(){
     operadorNome:usuarioAtual()?.nome||usuarioAtual()?.usuario||''
   };
 
+  numerarVendas();novaVenda.numeroVenda=++ultimoNumeroVenda;
   vendas.push(novaVenda);
 
   if(pagamento==='Fiado'){
@@ -5688,17 +5706,19 @@ function renderVendas(){
   if($('aReceberPeriodo'))$('aReceberPeriodo').textContent=money(totalAReceberAtual());
   const top=topProduto(lista);$('topPeriodo').innerHTML=top?'🏆 Produto mais vendido: <b>'+esc(top[0])+'</b> · '+top[1]+' un.':'Sem vendas no período.';
   const indices=new Set(lista.map(v=>v.id||v.d));
-  const linhas=vendas.map((v,index)=>({v,index})).filter(x=>indices.has(x.v.id||x.v.d)).reverse();
+  const busca=$('buscaNumeroVenda').value.trim().toLowerCase();
+  const linhas=vendas.map((v,index)=>({v,index})).filter(x=>indices.has(x.v.id||x.v.d)&&(!busca||( /^#?\d+$/.test(busca)?numeroVendaTexto(x.v).replace('#','')===busca.replace('#',''):[x.v.notaVenda,x.v.observacao].join(' ').toLowerCase().includes(busca)))).reverse();
   $('listaVendas').innerHTML=linhas.length?linhas.map(({v,index})=>`
     <div class="item">
-      <div class="between"><b>${money(v.t)}</b><span class="badge">${esc(v.p||'Sem pagamento')}</span></div>
+      <div class="between"><b>Venda ${esc(numeroVendaTexto(v))} · ${money(v.t)}</b><span class="badge">${esc(v.p||'Sem pagamento')}</span></div>
       <div class="small">${new Date(v.d).toLocaleString('pt-BR')}<br>${(v.it||[]).map(x=>x.q+'x '+esc(x.n)).join(', ')||'Sem itens'}<br>
-      ${v.p==='Fiado'&&v.clienteNome?'📒 Cliente: <b>'+esc(v.clienteNome)+'</b><br>':''}${v.operadorNome?'Operador: '+esc(v.operadorNome)+'<br>':''}${Math.abs(num(v.diferencaCobrada))>=0.005?'🧮 Calculado: '+money(totalCalculadoVenda(v))+' · Cobrado: <b>'+money(v.t)+'</b> · Diferença: <b>'+(num(v.diferencaCobrada)>0?'+':'')+money(v.diferencaCobrada)+'</b><br>':''}${v.observacao?'📝 '+esc(v.observacao)+'<br>':''}Lucro bruto: ${money(lucroVenda(v))}
+      ${v.p==='Fiado'&&v.clienteNome?'📒 Cliente: <b>'+esc(v.clienteNome)+'</b><br>':''}${v.operadorNome?'Operador: '+esc(v.operadorNome)+'<br>':''}${Math.abs(num(v.diferencaCobrada))>=0.005?'🧮 Calculado: '+money(totalCalculadoVenda(v))+' · Cobrado: <b>'+money(v.t)+'</b> · Diferença: <b>'+(num(v.diferencaCobrada)>0?'+':'')+money(v.diferencaCobrada)+'</b><br>':''}${v.observacao?'📝 '+esc(v.observacao)+'<br>':''}${v.notaVenda?'📝 Observação: '+esc(v.notaVenda)+'<br>':''}Lucro bruto: ${money(lucroVenda(v))}
       ${taxaVenda(v)>0?'<br>Máquina: '+esc(v.maquinaNome||'Não informada')+(v.p==='Cartão de crédito'?' · '+num(v.parcelas||1)+'x':'')+' · tarifa '+num(v.taxaPercentual).toFixed(2).replace('.',',')+'% ('+money(taxaVenda(v))+')<br><b>Líquido recebido: '+money(liquidoVenda(v))+'</b><br>Lucro após tarifa: '+money(lucroAposTaxa(v)):''}
       </div>
       <div class="sale-actions">
         <button type="button" class="btn green action comprovanteVendaBtn" data-index="${index}">🧾 Comprovante</button>
         <button type="button" class="btn primary action compartilharVendaBtn" data-index="${index}">📲 Compartilhar</button>
+        ${MODO_DEMO?'':`<button type="button" class="btn gray action notaVendaBtn" data-index="${index}">📝 Observação</button>`}
         <button type="button" class="btn gray action editarVendaBtn" data-index="${index}">✏️ Editar</button>
         <button type="button" class="btn red action excluirVendaBtn" data-index="${index}">🗑 Excluir</button>
       </div>
@@ -5907,7 +5927,10 @@ $('filtroPeriodo').addEventListener('change',function(){
 });
 ['resumoDataIni','resumoDataFim'].forEach(id=>$(id).addEventListener('change',renderVendas));
 $('relatorioMesRef').addEventListener('change',renderVendasDiarias);
+$('buscaNumeroVenda').addEventListener('input',renderVendas);
 $('listaVendas').addEventListener('click',e=>{
+  const nota=e.target.closest('.notaVendaBtn');
+  if(nota){if(MODO_DEMO||!usuarioAtual()||!podeAcessar('relatorios'))return;const v=vendas[Number(nota.dataset.index)];if(!v)return;const texto=prompt('Observação opcional da venda '+numeroVendaTexto(v),v.notaVenda||'');if(texto===null)return;if(texto.length>500){alert('Limite de 500 caracteres.');return;}v.notaVenda=texto.trim();persist();renderVendas();return;}
   const comprovante=e.target.closest('.comprovanteVendaBtn'),compartilhar=e.target.closest('.compartilharVendaBtn'),editar=e.target.closest('.editarVendaBtn'),excluir=e.target.closest('.excluirVendaBtn');
   if(comprovante){abrirComprovanteVenda(Number(comprovante.dataset.index));return;}
   if(compartilhar){compartilharVenda(Number(compartilhar.dataset.index));return;}
@@ -5918,7 +5941,7 @@ $('listaVendas').addEventListener('click',e=>{
 function textoVenda(v){
   const itens=(v.it||[]).map(x=>`${x.q}x ${x.n} — ${money(num(x.p)*num(x.q))}`).join('\n');
   const tarifa=taxaVenda(v);
-  return `🛒 Mini Box Tem Tudo\n\nVenda registrada\nData: ${new Date(v.d).toLocaleString('pt-BR')}\n\n${itens||'Sem itens detalhados'}\n\n💰 Total: ${money(v.t)}\n💳 Pagamento: ${v.p||'Não informado'}${v.maquinaNome?'\n🏧 Máquina: '+v.maquinaNome:''}${v.p==='Cartão de crédito'?'\n📆 Parcelas: '+num(v.parcelas||1)+'x':''}${tarifa>0?'\n💸 Tarifa: '+money(tarifa)+' ('+num(v.taxaPercentual).toFixed(2).replace('.',',')+'%)\n✅ Líquido: '+money(liquidoVenda(v)):''}`;
+  return `🛒 Mini Box Tem Tudo\n\nVenda ${numeroVendaTexto(v)}\nData: ${new Date(v.d).toLocaleString('pt-BR')}\n\n${itens||'Sem itens detalhados'}\n\n💰 Total: ${money(v.t)}\n💳 Pagamento: ${v.p||'Não informado'}${v.maquinaNome?'\n🏧 Máquina: '+v.maquinaNome:''}${v.p==='Cartão de crédito'?'\n📆 Parcelas: '+num(v.parcelas||1)+'x':''}${tarifa>0?'\n💸 Tarifa: '+money(tarifa)+' ('+num(v.taxaPercentual).toFixed(2).replace('.',',')+'%)\n✅ Líquido: '+money(liquidoVenda(v)):''}`;
 }
 async function compartilharTexto(titulo,texto){
   try{if(navigator.share){await navigator.share({title:titulo,text:texto});return;}}catch(e){if(e&&e.name==='AbortError')return;}
@@ -5971,7 +5994,7 @@ function textoComprovanteVenda(v){
 COMPROVANTE DE VENDA — NÃO FISCAL
 
 Data: ${new Date(v.d).toLocaleString('pt-BR')}
-Venda: ${v.id||'—'}
+Venda: ${numeroVendaTexto(v)}
 
 ${itens||'Itens não detalhados'}
 
@@ -6605,23 +6628,23 @@ $('listaMaquinas').addEventListener('click',function(e){
 
 // EXPORTAÇÃO / BACKUP
 $('csvBtn').addEventListener('click',function(){
-  const linhas=[['Data','Pagamento','Máquina','Parcelas','Taxa %','Taxa R$','Líquido da venda','Produto','Codigo','Quantidade','Custo','Preco','Lucro item','Total calculado','Valor cobrado','Diferença','Observação']];
+  const linhas=[['Número da venda','Observação adicional','Data','Pagamento','Máquina','Parcelas','Taxa %','Taxa R$','Líquido da venda','Produto','Codigo','Quantidade','Custo','Preco','Lucro item','Total calculado','Valor cobrado','Diferença','Observação']];
   vendas.forEach(v=>(v.it||[]).forEach(x=>{
     const custo=x.custo!=null?num(x.custo):num(produtos[x.c]?.custo);
-    linhas.push([new Date(v.d).toLocaleString('pt-BR'),v.p,v.maquinaNome||'',v.parcelas||1,num(v.taxaPercentual).toFixed(2),taxaVenda(v).toFixed(2),liquidoVenda(v).toFixed(2),x.n,x.c,x.q,custo.toFixed(2),num(x.p).toFixed(2),((num(x.p)-custo)*num(x.q)).toFixed(2),totalCalculadoVenda(v).toFixed(2),num(v.t).toFixed(2),num(v.diferencaCobrada).toFixed(2),v.observacao||'']);
+    linhas.push([numeroVendaTexto(v),v.notaVenda||'',new Date(v.d).toLocaleString('pt-BR'),v.p,v.maquinaNome||'',v.parcelas||1,num(v.taxaPercentual).toFixed(2),taxaVenda(v).toFixed(2),liquidoVenda(v).toFixed(2),x.n,x.c,x.q,custo.toFixed(2),num(x.p).toFixed(2),((num(x.p)-custo)*num(x.q)).toFixed(2),totalCalculadoVenda(v).toFixed(2),num(v.t).toFixed(2),num(v.diferencaCobrada).toFixed(2),v.observacao||'']);
   }));
   const csv='\ufeff'+linhas.map(l=>l.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(';')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='mini-box-vendas.csv';a.click();
 });
 $('backupBtn').addEventListener('click',function(){
-  const dados={versao:'13.5.5.26',ajustesConferencia,ps:produtos,vs:vendas,entradas,fechamentos,maquinas,usuarios,clientes,fiados,listaReposicao,inventarioAtual,saidasConsumo,vencimentos,combos,caixaConfig};
+  const dados={versao:'13.5.5.26',ultimoNumeroVenda,ajustesConferencia,ps:produtos,vs:vendas,entradas,fechamentos,maquinas,usuarios,clientes,fiados,listaReposicao,inventarioAtual,saidasConsumo,vencimentos,combos,caixaConfig};
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(dados,null,2)],{type:'application/json'}));a.download='backup-mini-box-v13-5-5-24.json';a.click();
 });
 $('restoreBtn').addEventListener('click',function(){
   const input=document.createElement('input');input.type='file';input.accept='.json';
   input.onchange=()=>{if(!input.files[0])return;const r=new FileReader();r.onload=()=>{
     try{
-      const d=JSON.parse(r.result);ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];produtos=d.ps||d.produtos||{};vendas=d.vs||d.vendas||[];entradas=d.entradas||[];fechamentos=d.fechamentos||[];maquinas=d.maquinas||[];
+      const d=JSON.parse(r.result);ultimoNumeroVenda=Math.max(ultimoNumeroVenda,Number(d.ultimoNumeroVenda)||0);ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];produtos=d.ps||d.produtos||{};vendas=d.vs||d.vendas||[];entradas=d.entradas||[];fechamentos=d.fechamentos||[];maquinas=d.maquinas||[];
       if(Array.isArray(d.usuarios) && d.usuarios.length)usuarios=d.usuarios;
       clientes=Array.isArray(d.clientes)?d.clientes:[];
       fiados=Array.isArray(d.fiados)?d.fiados:[];
