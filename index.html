@@ -818,7 +818,10 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
       <div id="tarifaPreview" class="msg">Selecione uma máquina para calcular a tarifa.</div>
     </div>
 
-    <br>
+    <div style="margin:12px 0">
+    <label for="notaVendaNova">Observação da venda (opcional)</label>
+    <textarea id="notaVendaNova" maxlength="500" rows="3" style="width:100%;padding:10px;border:1px solid #d5d8dd;border-radius:10px;font:inherit" placeholder="Ex.: encomenda, detalhe do atendimento"></textarea>
+    </div>
     <button id="finalizarBtn" class="btn green" style="width:100%;font-size:17px" type="button">✅ REGISTRAR VENDA</button>
   </div>
 </section>
@@ -1495,8 +1498,6 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     </div>
     <label>Justificativa de diferença no valor (quando houver)</label>
     <input id="confirmarVendaObs" placeholder="Ex.: desconto, arredondamento, cobrança corrigida">
-    <label for="notaVendaNova">Observação da venda (opcional)</label>
-    <textarea id="notaVendaNova" maxlength="500" rows="3" style="width:100%;padding:10px;border:1px solid #d5d8dd;border-radius:10px;font:inherit" placeholder="Ex.: encomenda, detalhe do atendimento"></textarea>
     <div id="confirmarVendaPagamento" class="small"></div>
     <div class="grid2" style="margin-top:12px">
       <button id="confirmarRegistrarVendaBtn" class="btn green" type="button">✅ CONFIRMAR E REGISTRAR</button>
@@ -1969,6 +1970,7 @@ function carregarDadosDemo(){
   fechamentos=[{id:'cx_demo_1',d:demoIso(1,22,5),referenciaDia:demoDataKey(1),fundo:50,esperado:85,informado:85,diferenca:0,formas:{},operadorId:'demo_operador',operadorNome:'Operador Demo'}];
   listaReposicao=[{id:'lr_demo_1',codigo:codigos[4],nome:produtos[codigos[4]].nome,qtd:8,custo:produtos[codigos[4]].custo,obs:'Conferir preço no fornecedor',comprado:false,criadoEm:new Date().toISOString()}];
   carrinho=[];
+  $('notaVendaNova').value='';
   caixaConfig={ativo:false,hora:'22:00'};
   usuarios=[{id:'demo_operador',nome:'Operador Demo',usuario:'demo@minibox.local',email:'demo@minibox.local',perfil:'admin',ativo:true,permissoes:{}}];
 }
@@ -2028,6 +2030,7 @@ function restaurarDadosLocaisAposDemo(){
   if(!Array.isArray(clientes))clientes=[];
   if(!Array.isArray(fiados))fiados=[];
   carrinho=[];
+  $('notaVendaNova').value='';
 }
 
 async function sairModoDemo(){
@@ -3861,7 +3864,7 @@ $('listaCombos').addEventListener('click',e=>{const edit=e.target.closest('.edit
 $('combosVendaRapida').addEventListener('click',e=>{const b=e.target.closest('.adicionarComboVenda');if(b&&!b.disabled)adicionarComboAoCarrinho(b.dataset.id);});
 
 function renderCarrinho(){
-  if(!carrinho.length){$('carrinho').innerHTML='Nenhum produto adicionado.';$('totalVenda').textContent=money(0);atualizarAreaTarifa();return;}
+  if(!carrinho.length){$('notaVendaNova').value='';$('carrinho').innerHTML='Nenhum produto adicionado.';$('totalVenda').textContent=money(0);atualizarAreaTarifa();return;}
   $('carrinho').innerHTML=carrinho.map((x,i)=>`
     <div class="item">
       <div class="between"><b>${x.q}x ${esc(x.n)}</b><b>${money(x.p*x.q)}</b></div>
@@ -3900,7 +3903,7 @@ $('finalizarBtn').addEventListener('click',function(){
   $('confirmarTotalCalculado').textContent=money(total);
   $('confirmarValorCobrado').dataset.valorNumerico=total.toFixed(2);
   $('confirmarValorCobrado').value=total.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  $('notaVendaNova').value='';$('confirmarVendaObs').value='';$('confirmarValorRecebido').value='';$('confirmarValorRecebido').dataset.valorNumerico='';
+  $('confirmarVendaObs').value='';$('confirmarValorRecebido').value='';$('confirmarValorRecebido').dataset.valorNumerico='';
   const fsConfirm=formasSplit(pagamento), vsConfirm=valoresSplit();
   $('confirmarVendaPagamento').innerHTML='Pagamento: <b>'+esc(pagamento)+'</b>'+
     (fsConfirm?' · '+esc(fsConfirm[0])+': <b>'+money(vsConfirm[0])+'</b> · '+esc(fsConfirm[1])+': <b>'+money(vsConfirm[1])+'</b>':'')+
@@ -4059,6 +4062,7 @@ $('confirmarRegistrarVendaBtn').addEventListener('click',function(){
   persist();
   $('modalConfirmarVenda').classList.add('hidden');
   carrinho=[];
+  $('notaVendaNova').value='';
   $('pagamento').value='';
   $('fiadoClienteSelect').value='';
   $('fiadoVencimento').value='';
