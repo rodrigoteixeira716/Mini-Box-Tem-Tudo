@@ -1837,6 +1837,8 @@ function ativarMoedaAutomatica(id){
 let produtos={}, vendas=[], entradas=[], fechamentos=[], maquinas=[], usuarios=[], clientes=[], fiados=[], listaReposicao=[], inventarioAtual=null, saidasConsumo=[], vencimentos=[], combos=[], carrinho=[], metasFaturamento={};
 let cfSelecionado=null,cfBase=null,cfCamera=null,cfOcupado=false,cfAbrindo=false;
 let ajustesConferencia=[];
+let cancelamentosPdv=Object.create(null), mbVendasBase=new Map();
+let mbExcluirId=null;
 try{ajustesConferencia=JSON.parse(localStorage.getItem("MB_AJUSTES_CONFERENCIA")||"[]");if(!Array.isArray(ajustesConferencia))ajustesConferencia=[];}catch(e){}
 let caixaConfig={ativo:true,hora:'22:00'};
 let scanner=null, produtoEditando=null;
@@ -2123,6 +2125,7 @@ function atualizarCloudStatus(texto,tipo=''){
 function estadoLocal(){
   return {
     schema:13.54,
+    cancelamentosPdv,
     ultimoNumeroVenda,
     ajustesConferencia,
     produtos,
@@ -2155,6 +2158,7 @@ function aplicarEstadoNuvem(d){
     ajustesConferencia=Array.isArray(d.ajustesConferencia)?d.ajustesConferencia:[];
     produtos=d.produtos && typeof d.produtos==='object' && !Array.isArray(d.produtos)?d.produtos:{};
     vendas=Array.isArray(d.vendas)?d.vendas:[];
+    cancelamentosPdv=Object.assign(Object.create(null),d.cancelamentosPdv||{});
     ultimoNumeroVenda=Math.max(ultimoNumeroVenda,Number(d.ultimoNumeroVenda)||0);
     entradas=Array.isArray(d.entradas)?d.entradas:[];
     fechamentos=Array.isArray(d.fechamentos)?d.fechamentos:[];
@@ -2203,7 +2207,7 @@ function mbGuardar(){
 }
 async function baixarEstadoNuvem(){
   if(mbEnviando||mbConsultando)throw Error('Sincronização em andamento.');
-  if(mbLojaBase!==lojaIdNuvem){mbLojaBase=lojaIdNuvem;mbRevisao=null;mbPendente=false;mbConflito=false;const raw=localStorage.getItem(mbChavePendente());if(raw){const pend=JSON.parse(raw);mbRevisao=pend.revisao;mbPendente=true;aplicarEstadoNuvem(pend.dados);}}
+  if(mbLojaBase!==lojaIdNuvem){mbLojaBase=lojaIdNuvem;mbVendasBase=new Map();cancelamentosPdv=Object.create(null);mbRevisao=null;mbPendente=false;mbConflito=false;const raw=localStorage.getItem(mbChavePendente());if(raw){const pend=JSON.parse(raw);mbRevisao=pend.revisao;mbPendente=true;aplicarEstadoNuvem(pend.dados);}}
   if(mbPendente){await enviarEstadoNuvem('pendências');return {dados:estadoLocal(),updated_at:mbRevisao};}
   mbConsultando=true;const loja=lojaIdNuvem,geracao=mbGeracao;
   try{
@@ -2211,6 +2215,7 @@ async function baixarEstadoNuvem(){
     if(error)throw Error(error.message);
     if(loja!==lojaIdNuvem||geracao!==mbGeracao||mbPendente)return {dados:estadoLocal(),updated_at:mbRevisao};
     if(!data){mbRevisao=null;return null;}
+    mbVendasBase=new Map((data.dados?.vendas||[]).map(v=>[String(v.id),JSON.parse(JSON.stringify(v))]));
     aplicarEstadoNuvem(data.dados||{});mbRevisao=data.updated_at;
     salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});
     mbAviso('');renderCloudStatus('✅ Sincronizado com a nuvem','ok');return data;
@@ -2223,7 +2228,7 @@ async function enviarEstadoNuvem(motivo='automático'){
   if(!mbGuardar())return;
   mbEnviando=true;const loja=lojaIdNuvem,geracao=mbGeracao,base=mbRevisao;
   const agora=new Date(Math.max(Date.now(),(Date.parse(base)||0)+1)).toISOString();
-  const payload={loja_id:loja,dados:estadoLocal(),updated_by:usuarioNuvem.id,updated_at:agora};
+  const payload={loja_id:loja,dados:JSON.parse(JSON.stringify(estadoLocal())),updated_by:usuarioNuvem.id,updated_at:agora};
   try{
     let q=base?sb.from('app_state').update(payload).eq('loja_id',loja).eq('updated_at',base):sb.from('app_state').insert(payload);
     const {data,error}=await q.select('updated_at');
@@ -2231,6 +2236,7 @@ async function enviarEstadoNuvem(motivo='automático'){
     if(error)throw error;
     if(!data?.length){mbConflito=true;throw Error('Outra alteração chegou primeiro à nuvem.');}
     mbRevisao=data[0].updated_at;
+    mbVendasBase=new Map(payload.dados.vendas.map(v=>[String(v.id),v]));
     if(geracao===mbGeracao){localStorage.removeItem(mbChavePendente());mbPendente=false;mbAviso('');renderCloudStatus('✅ Dados confirmados na nuvem','ok');}
     else{mbGuardar();mbAviso('Alterações pendentes de confirmação.');}
     salvarCloudMeta({ultimoEnvio:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});
@@ -4383,9 +4389,10 @@ $('listaFiados').addEventListener('click',e=>{
     if(vendaIndex>=0){
       if(!confirm('Excluir esta dívida e também a venda fiada original?\n\nO estoque dos itens será devolvido.'))return;
       const venda=vendas[vendaIndex];
+      if(!mbPrepararCancelamento(venda))return;
       (venda.it||[]).forEach(x=>{if(produtos[x.c])produtos[x.c].estoque=num(produtos[x.c].estoque)+num(x.q);});
       vendas.splice(vendaIndex,1);
-    }else if(!confirm('Excluir esta conta a receber? A venda original não foi localizada.'))return;
+    }else if(!MODO_DEMO){alert('Venda original não localizada. Exclusão bloqueada para conferência.');return;}else if(!confirm('Excluir esta conta a receber? A venda original não foi localizada.'))return;
     fiados=fiados.filter(x=>String(x.id)!==String(f.id));persist();atualizarTudo();beep();
   }
 });
@@ -6174,21 +6181,32 @@ $('salvarVendaEditBtn').addEventListener('click',function(){
 });
 
 // EXCLUSÃO
+function mbPrepararCancelamento(v){
+  if(MODO_DEMO)return true;
+  if(!ehAdmin()||!usuarioNuvem||!lojaIdNuvem||!navigator.onLine||!mbRevisao||mbLojaBase!==lojaIdNuvem||mbPendente||mbConflito||mbEnviando||mbConsultando){alert('Cancelamento bloqueado: use o administrador com internet e sincronização confirmada.');return false;}
+  const id=String(v?.id||'');const original=mbVendasBase.get(id);
+  if(!id||!original||cancelamentosPdv[id]){alert('Venda sem referência confirmada ou já cancelada. Atualize a consulta antes de tentar novamente.');return false;}
+  if((v.it||[]).some(x=>!produtos[x.c])){alert('Cancelamento bloqueado: existe produto sem cadastro para devolver ao estoque.');return false;}
+  cancelamentosPdv[id]=JSON.parse(JSON.stringify(original));
+  return true;
+}
 function abrirExcluirVenda(index){
   if(!Number.isInteger(index)||index<0||index>=vendas.length){alert('Venda não encontrada.');return;}
-  const v=vendas[index];$('deleteVendaIndex').value=String(index);
+  const v=vendas[index];mbExcluirId=String(v.id);$('deleteVendaIndex').value=String(index);
   $('deleteVendaInfo').innerHTML='<b>Valor: '+money(v.t)+'</b><br>Pagamento: '+esc(v.p||'Não informado')+'<br>Data: '+new Date(v.d).toLocaleString('pt-BR');
   $('modalExcluirVenda').classList.remove('hidden');
 }
 $('cancelarExcluirVendaBtn').addEventListener('click',()=>{$('modalExcluirVenda').classList.add('hidden');$('deleteVendaIndex').value='';});
 $('confirmarExcluirVendaBtn').addEventListener('click',function(){
-  const index=Number($('deleteVendaIndex').value);if(!Number.isInteger(index)||index<0||index>=vendas.length){$('modalExcluirVenda').classList.add('hidden');alert('Venda não encontrada.');return;}
+  const index=mbExcluirId===null?-1:vendas.findIndex(v=>String(v.id)===mbExcluirId);if(!Number.isInteger(index)||index<0||index>=vendas.length){$('modalExcluirVenda').classList.add('hidden');alert('Venda não encontrada.');return;}
   const v=vendas[index];
   const conta=fiados.find(f=>String(f.vendaId)===String(v.id));
   if(conta && (conta.pagamentos||[]).length){$('modalExcluirVenda').classList.add('hidden');alert('Esta venda fiada já possui pagamento registrado e não pode ser excluída.');return;}
+  if(!mbPrepararCancelamento(v))return;
+  mbExcluirId=null;
   if(conta)fiados=fiados.filter(f=>String(f.id)!==String(conta.id));
   (v.it||[]).forEach(x=>{if(produtos[x.c])produtos[x.c].estoque=num(produtos[x.c].estoque)+num(x.q);});
-  vendas.splice(index,1);persist();$('modalExcluirVenda').classList.add('hidden');$('deleteVendaIndex').value='';atualizarTudo();beep();alert(conta?'Venda fiada e dívida excluídas; estoque devolvido!':'Venda excluída e estoque devolvido!');
+  vendas.splice(index,1);persist();$('modalExcluirVenda').classList.add('hidden');$('deleteVendaIndex').value='';atualizarTudo();beep();alert(MODO_DEMO?'Venda excluída na demonstração.':'Cancelamento local registrado. Aguarde a confirmação na nuvem antes de continuar.');
 });
 
 // CAIXA
