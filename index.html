@@ -2187,67 +2187,67 @@ async function obterPerfilNuvem(user){
   if(!data?.ativo)throw new Error('Este usuário está desativado.');
   return data;
 }
+// Proteção conservadora: nunca enviar sobre uma revisão desconhecida.
+let mbRevisao=null, mbLojaBase=null, mbEnviando=false, mbPendente=false, mbConflito=false, mbGeracao=0, mbConsultando=false;
+function mbChavePendente(){return 'MB_SYNC_PENDENTE_V2_'+lojaIdNuvem;}
+function mbAviso(texto){
+  let el=document.getElementById('mbAvisoSync');
+  if(!el){el=document.createElement('div');el.id='mbAvisoSync';el.style.cssText='position:sticky;top:0;z-index:1000;background:#fff3cd;color:#613c00;padding:10px;text-align:center;font-weight:bold';document.getElementById('appHeader').after(el);}
+  el.replaceChildren();el.hidden=!texto;if(!texto)return;
+  el.append(document.createTextNode(texto+' '));
+  const btn=document.createElement('button');btn.textContent='Exportar dados pendentes';btn.onclick=()=>{const blob=new Blob([JSON.stringify({loja_id:lojaIdNuvem,revisao:mbRevisao,dados:estadoLocal()},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='MiniBox-pendente-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};el.append(btn);
+}
+function mbGuardar(){
+  try{localStorage.setItem(mbChavePendente(),JSON.stringify({revisao:mbRevisao,dados:estadoLocal()}));return true;}
+  catch(e){mbAviso('Falha ao guardar cópia pendente. Exporte os dados agora.');return false;}
+}
 async function baixarEstadoNuvem(){
-  atualizarCloudStatus('🔄 Consultando a nuvem...');
-  const {data,error}=await sb.from('app_state')
-    .select('dados,updated_at,updated_by')
-    .eq('loja_id',lojaIdNuvem)
-    .maybeSingle();
-  if(error)throw new Error(error.message);
-  const agora=new Date().toISOString();
-  if(!data){
-    salvarCloudMeta({ultimaConsulta:agora});
-    renderCloudStatus('ℹ️ Consulta concluída — ainda não há dados na nuvem','');
-    return null;
-  }
-  aplicarEstadoNuvem(data.dados||{});
-  salvarCloudMeta({ultimaConsulta:agora,ultimaAlteracaoNuvem:data.updated_at||null});
-  renderCloudStatus('✅ Sincronizado com a nuvem','ok');
-  return data;
+  if(mbEnviando||mbConsultando)throw Error('Sincronização em andamento.');
+  if(mbLojaBase!==lojaIdNuvem){mbLojaBase=lojaIdNuvem;mbRevisao=null;mbPendente=false;mbConflito=false;const raw=localStorage.getItem(mbChavePendente());if(raw){const pend=JSON.parse(raw);mbRevisao=pend.revisao;mbPendente=true;aplicarEstadoNuvem(pend.dados);}}
+  if(mbPendente){await enviarEstadoNuvem('pendências');return {dados:estadoLocal(),updated_at:mbRevisao};}
+  mbConsultando=true;const loja=lojaIdNuvem,geracao=mbGeracao;
+  try{
+    const {data,error}=await sb.from('app_state').select('dados,updated_at,updated_by').eq('loja_id',loja).maybeSingle();
+    if(error)throw Error(error.message);
+    if(loja!==lojaIdNuvem||geracao!==mbGeracao||mbPendente)return {dados:estadoLocal(),updated_at:mbRevisao};
+    if(!data){mbRevisao=null;return null;}
+    aplicarEstadoNuvem(data.dados||{});mbRevisao=data.updated_at;
+    salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});
+    mbAviso('');renderCloudStatus('✅ Sincronizado com a nuvem','ok');return data;
+  }finally{mbConsultando=false;}
 }
 async function enviarEstadoNuvem(motivo='automático'){
-  if(!sb||!usuarioNuvem||!lojaIdNuvem||aplicandoNuvem)return;
-  atualizarCloudStatus('☁️ Salvando alterações na nuvem...');
-  const agora=new Date().toISOString();
-  ultimoEnvioPayloadAt=agora;
-  const payload={
-    loja_id:lojaIdNuvem,
-    dados:estadoLocal(),
-    updated_by:usuarioNuvem.id,
-    updated_at:agora
-  };
-  const {error}=await sb.from('app_state').upsert(payload,{onConflict:'loja_id'});
-  if(error){
-    console.error('Erro ao sincronizar',error);
-    ultimoEnvioPayloadAt=null;
-    atualizarCloudStatus('⚠️ Alteração salva neste aparelho, mas a nuvem falhou: '+esc(error.message),'err');
-    return;
-  }
-  salvarCloudMeta({ultimoEnvio:new Date().toISOString(),ultimaAlteracaoNuvem:agora});
-  renderCloudStatus('✅ Dados salvos na nuvem ('+esc(motivo)+')','ok');
+  if(MODO_DEMO||!sb||!usuarioNuvem||!lojaIdNuvem||aplicandoNuvem||mbEnviando||mbConsultando)return;
+  if(mbConflito){mbAviso('CONFLITO: dados locais preservados. Não registre novas vendas neste aparelho. Exporte e solicite conferência.');return;}
+  if(!mbPendente){mbPendente=true;mbGeracao++;}
+  if(!mbGuardar())return;
+  mbEnviando=true;const loja=lojaIdNuvem,geracao=mbGeracao,base=mbRevisao;
+  const agora=new Date(Math.max(Date.now(),(Date.parse(base)||0)+1)).toISOString();
+  const payload={loja_id:loja,dados:estadoLocal(),updated_by:usuarioNuvem.id,updated_at:agora};
+  try{
+    let q=base?sb.from('app_state').update(payload).eq('loja_id',loja).eq('updated_at',base):sb.from('app_state').insert(payload);
+    const {data,error}=await q.select('updated_at');
+    if(loja!==lojaIdNuvem)return;
+    if(error)throw error;
+    if(!data?.length){mbConflito=true;throw Error('Outra alteração chegou primeiro à nuvem.');}
+    mbRevisao=data[0].updated_at;
+    if(geracao===mbGeracao){localStorage.removeItem(mbChavePendente());mbPendente=false;mbAviso('');renderCloudStatus('✅ Dados confirmados na nuvem','ok');}
+    else{mbGuardar();mbAviso('Alterações pendentes de confirmação.');}
+    salvarCloudMeta({ultimoEnvio:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});
+  }catch(e){if(loja===lojaIdNuvem){if(e.code==='23505')mbConflito=true;mbAviso((mbConflito?'CONFLITO: não registre novas vendas. ':'Envio não confirmado. ')+(e.message||e));atualizarCloudStatus('⚠️ Dados locais pendentes: '+esc(e.message||String(e)),'err');}}
+  finally{mbEnviando=false;if(loja===lojaIdNuvem&&geracao!==mbGeracao&&!mbConflito)setTimeout(()=>enviarEstadoNuvem(),100);}
 }
 function agendarSyncNuvem(){
-  clearTimeout(timerSync);
-  timerSync=setTimeout(()=>enviarEstadoNuvem('automática'),700);
+  mbPendente=true;mbGeracao++;mbGuardar();mbAviso(mbConflito?'CONFLITO: não registre novas vendas. Exporte os dados.':'Alterações locais aguardando confirmação da nuvem.');
+  clearTimeout(timerSync);timerSync=setTimeout(()=>enviarEstadoNuvem(),700);
 }
 function iniciarRealtimeNuvem(){
   try{if(canalNuvem)sb.removeChannel(canalNuvem)}catch(e){}
-  canalNuvem=sb.channel('mini-box-'+lojaIdNuvem)
-    .on('postgres_changes',{
-      event:'*',schema:'public',table:'app_state',filter:'loja_id=eq.'+lojaIdNuvem
-    },payload=>{
-      if(payload?.new?.dados){
-        aplicarEstadoNuvem(payload.new.dados);
-        const alteracao=payload.new.updated_at||new Date().toISOString();
-        const meta={ultimaAlteracaoNuvem:alteracao};
-        const proprioEco=ultimoEnvioPayloadAt && Math.abs(new Date(alteracao).getTime()-new Date(ultimoEnvioPayloadAt).getTime())<1500;
-        if(!proprioEco)meta.ultimaRecebidaRealtime=new Date().toISOString();
-        salvarCloudMeta(meta);
-        renderCloudStatus(proprioEco?'✅ Sincronizado com a nuvem':'🔄 Atualização recebida em tempo real','ok');
-      }
-    })
-    .subscribe();
+  canalNuvem=sb.channel('mini-box-'+lojaIdNuvem).on('postgres_changes',{event:'*',schema:'public',table:'app_state',filter:'loja_id=eq.'+lojaIdNuvem},()=>{
+    if(!mbPendente&&!mbEnviando&&!mbConsultando&&!MODO_DEMO)baixarEstadoNuvem().catch(console.error);
+  }).subscribe();
 }
+window.addEventListener('online',()=>{if(mbPendente&&!MODO_DEMO)enviarEstadoNuvem('reconexão');});
 const AREAS_ACESSO=['painel','venda','produtos','estoque','relatorios','fiados','menu'];
 function permissoesPadraoFuncionario(){
   return {painel:false,venda:true,produtos:false,estoque:true,relatorios:false,fiados:true,menu:false};
@@ -2480,9 +2480,10 @@ $('logoutBtn').addEventListener('click',async function(){
     await sairModoDemo();
     return;
   }
+  if(mbPendente||mbEnviando){alert('Existem dados pendentes. Exporte e resolva a sincronização antes de sair.');return;}
   await pararScanner();
   try{if(canalNuvem)await sb.removeChannel(canalNuvem)}catch(e){}
-  canalNuvem=null;
+  canalNuvem=null;mbLojaBase=null;mbRevisao=null;mbAviso('');
   usuarioNuvem=null;perfilNuvem=null;lojaIdNuvem=null;
   await sb.auth.signOut();
   mostrarLogin();
@@ -2495,7 +2496,7 @@ if($('sincronizarAgoraBtn'))$('sincronizarAgoraBtn').addEventListener('click',as
   }catch(e){atualizarCloudStatus('❌ '+esc(e.message||String(e)),'err');}
 });
 if($('enviarLocalNuvemBtn'))$('enviarLocalNuvemBtn').addEventListener('click',async()=>{
-  if(!confirm('Enviar os dados atuais deste aparelho para a nuvem?\n\nIsso substituirá o estado salvo na nuvem.'))return;
+  if(!confirm('Tentar confirmar os dados locais na nuvem?\n\nO envio será recusado se a revisão tiver mudado.'))return;
   await enviarEstadoNuvem('manual');
   beep();
 });
@@ -6910,6 +6911,7 @@ async function cfSalvar(){
  if(!confirm('Corrigir '+p.nome+' de '+cfBase+' para '+q+' unidades?'))return;
  cfOcupado=true;$('cfSalvar').disabled=true;
  try{
+  if(mbPendente||mbEnviando||mbConsultando||mbConflito)throw Error('Resolva a sincronização pendente antes de ajustar estoque.');
   if(!sb||!lojaIdNuvem||!navigator.onLine)throw Error('Conecte-se à nuvem antes de ajustar.');
   const loja=lojaIdNuvem,operador=usuarioAtual(),base=cfBase;
   const {data:r,error}=await sb.from('app_state').select('dados,updated_at').eq('loja_id',loja).single();if(error)throw error;
@@ -6920,7 +6922,7 @@ async function cfSalvar(){
   const registro={id:crypto.randomUUID?.()||Date.now()+'_'+Math.random(),codigo:c,nome:p.nome,anterior:base,novo:q,motivo,obs,data:new Date().toISOString(),operador:operador.nome||operador.email,operadorId:operador.id};
   const dados={...r.dados,produtos:{...r.dados.produtos,[c]:{...r.dados.produtos[c],estoque:q}},ajustesConferencia:[...(Array.isArray(r.dados.ajustesConferencia)?r.dados.ajustesConferencia:[]),registro]};
   const agora=new Date().toISOString();const res=await sb.from('app_state').update({dados,updated_at:agora,updated_by:operador.id}).eq('loja_id',loja).eq('updated_at',r.updated_at).select('updated_at');if(res.error)throw res.error;if(!res.data?.length)throw Error('Outra alteração ocorreu na nuvem. Confira novamente.');
-  if(loja===lojaIdNuvem&&usuarioAtual()?.id===operador.id){if(Number(produtos[c]?.estoque)===base)produtos[c].estoque=q;if(!ajustesConferencia.some(x=>x.id===registro.id))ajustesConferencia.push(registro);persist(false);cfBase=q;atualizarTudo();cfLimpar();cfMensagem('Ajuste salvo na nuvem. Pode conferir o próximo produto.','ok');beep();}
+  if(loja===lojaIdNuvem&&usuarioAtual()?.id===operador.id){if(!mbPendente)mbRevisao=res.data[0].updated_at;if(Number(produtos[c]?.estoque)===base)produtos[c].estoque=q;if(!ajustesConferencia.some(x=>x.id===registro.id))ajustesConferencia.push(registro);persist(false);cfBase=q;atualizarTudo();cfLimpar();cfMensagem('Ajuste salvo na nuvem. Pode conferir o próximo produto.','ok');beep();}
  }catch(e){cfMensagem('Não foi possível confirmar: '+(e.message||e),'err');}finally{cfOcupado=false;$('cfSalvar').disabled=false;}
 }
 function cfCanon(x){if(Array.isArray(x))return '['+x.map(cfCanon).join(',')+']';if(x&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+cfCanon(x[k])).join(',')+'}';return JSON.stringify(x);}
