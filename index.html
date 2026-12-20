@@ -2231,7 +2231,37 @@ async function mbVerificarConflito(){
     const remotas=new Map((data.dados.vendas||[]).map(v=>[String(v.id),v]));
     const faltantes=(local.vendas||[]).filter(v=>!remotas.has(String(v.id)));
     const alteradas=(local.vendas||[]).filter(v=>remotas.has(String(v.id))&&JSON.stringify(mbCanon(v))!==JSON.stringify(mbCanon(remotas.get(String(v.id)))));
-    mbConflito=true;mbAviso('CONFLITO: diferenças em '+campos.join(', ')+'. Vendas locais ausentes: '+faltantes.length+'; diferentes: '+alteradas.length+'. Nenhum dado descartado.');
+    const detalhes=[];
+    for(const v of faltantes){
+      const r=await sb.from('vendas').select('numero_venda,cancelada,dados_originais_pdv').eq('loja_id',loja).eq('id_original_pdv',String(v.id)).maybeSingle();
+      const cancelada=!r.error&&r.data?.cancelada===true;
+      detalhes.push({v,cancelada,estado:r.error?'consulta individual indisponível':cancelada?'cancelada no Supabase':r.data?'registrada individualmente, ausente no estado do PDV':'não localizada na tabela individual'});
+    }
+    if(loja!==lojaIdNuvem||geracao!==mbGeracao||!mbIguais(local,estadoLocal()))return;
+    const naoConfirmadas=detalhes.filter(x=>!x.cancelada);
+    mbConflito=true;
+    mbAviso('Conferência: '+naoConfirmadas.length+' venda(s) ausente(s) sem cancelamento confirmado; '+alteradas.length+' venda(s) diferente(s). Áreas atualizadas: '+campos.join(', ')+'. '+detalhes.map(x=>'#'+(x.v.numeroVenda||x.v.id)+' — R$ '+Number(x.v.t||0).toFixed(2)+' — '+dataHoraCloud(x.v.d)+' — '+x.estado).join('; ')+'. Nenhum dado descartado.');
+    if(ehAdmin()&&!naoConfirmadas.length&&!alteradas.length){
+      const btn=document.createElement('button');btn.textContent='Usar dados atuais do Supabase';btn.style.margin='6px';
+      btn.onclick=async()=>{
+        if(mbConsultando||mbEnviando||!mbPendente||!ehAdmin()||loja!==lojaIdNuvem||geracao!==mbGeracao||!mbIguais(local,estadoLocal()))return;
+        if(!confirm('Você confirma que estoque, fechamentos, reposição e demais dados atuais do Supabase estão corretos? A cópia local será exportada antes de atualizar este aparelho. Nenhum dado será enviado ao banco.'))return;
+        mbConsultando=true;
+        try{
+          const r=await sb.from('app_state').select('dados,updated_at').eq('loja_id',loja).maybeSingle();
+          if(r.error)throw r.error;
+          if(loja!==lojaIdNuvem||geracao!==mbGeracao||!mbIguais(local,estadoLocal())||!r.data||r.data.updated_at!==data.updated_at||!mbIguais(r.data.dados,data.dados))throw Error('Dados mudaram durante a conferência. Verifique novamente.');
+          const backup=JSON.stringify({loja_id:loja,revisao:mbRevisao,dados:local,tentativa:mbTentativa,original:mbPendenteOriginal},null,2);
+          const url=URL.createObjectURL(new Blob([backup],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='MiniBox-backup-conflito-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+          if(!confirm('Confirme somente após salvar o arquivo de backup. Atualizar este aparelho com os dados da nuvem?'))return;
+          clearTimeout(timerSync);
+          aplicarEstadoNuvem(JSON.parse(JSON.stringify(r.data.dados)));
+          mbRevisao=r.data.updated_at;mbVendasBase=new Map((r.data.dados.vendas||[]).map(v=>[String(v.id),v]));
+          localStorage.removeItem(mbChavePendente());mbPendente=false;mbConflito=false;mbTentativa=null;mbPendenteOriginal=null;
+          salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});mbAviso('');renderCloudStatus('✅ Atualizado com os dados do Supabase','ok');
+        }catch(e){mbAviso('Atualização não concluída: '+(e.message||e));}finally{mbConsultando=false;}
+      };document.getElementById('mbAvisoSync').append(btn);
+    }
   }catch(e){if(loja===lojaIdNuvem)mbAviso('Não foi possível verificar: '+(e.message||e));}
   finally{mbConsultando=false;}
 }
