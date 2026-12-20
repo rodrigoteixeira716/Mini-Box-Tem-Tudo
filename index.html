@@ -1035,8 +1035,8 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
   </div>
   <div class="card">
     <h2 id="ancEstoqueReposicao">🛍️ Lista de reposição</h2>
-    <div class="note">Monte manualmente a lista dos produtos que você decidiu repor. Marcar como comprado <b>não altera o estoque</b>; a entrada da mercadoria continua sendo registrada em <b>Entrada / reposição</b>.</div>
-    <button id="reposicaoScanBtn" class="btn primary" type="button" style="width:100%;margin:8px 0">📷 ESCANEAR PARA ADICIONAR</button>
+    <div class="note">Escaneie qualquer produto cadastrado para adicioná-lo à lista ou selecione manualmente. Marcar como comprado <b>não altera o estoque</b>; a entrada da mercadoria continua sendo registrada em <b>Entrada / reposição</b>.</div>
+    <button id="reposicaoScanBtn" class="btn primary" type="button" style="width:100%;margin:8px 0">📷 ADICIONAR PRODUTO PELO CÓDIGO DE BARRAS</button>
     <button id="reposicaoScanStop" class="btn gray hidden" type="button">Fechar câmera</button>
     <div id="reposicaoReader"></div><div id="reposicaoScanMsg" role="status"></div>
     <label>Produto</label>
@@ -5316,8 +5316,13 @@ function selecionarReposicaoLida(txt){
   $('reposicaoCusto').value=x?num(x.custo):num(p.custo);$('reposicaoObs').value=x?.obs||'';
   reposicaoEscaneado=c;atualizarInfoReposicao();
   const forma=p.formaCompra||'unidade';msg.className='msg ok';msg.textContent=p.nome+' — '+(x?'Já está na lista. Confirme para atualizar a quantidade.':'Informe a quantidade e confirme a inclusão.')+' Quantidade em '+(forma==='caixa'?'caixas':forma==='fardo'?'fardos':'unidades')+'.';
-  $('reposicaoQtd').focus();beep();
+  const resposta=prompt(p.nome+' — '+(x?'Atualizar quantidade':'Quantidade para adicionar à lista')+' ('+(forma==='caixa'?'caixas':forma==='fardo'?'fardos':'unidades')+'):',String($('reposicaoQtd').value));
+  if(resposta===null){msg.textContent='Inclusão cancelada.';return;}
+  if(!/^\d+$/.test(resposta.trim())||!Number.isSafeInteger(Number(resposta))||Number(resposta)<1){msg.className='msg err';msg.textContent='Quantidade inválida. Escaneie novamente ou informe no formulário.';return;}
+  $('reposicaoQtd').value=resposta.trim();
+  $('adicionarReposicaoBtn').click();
 }
+
 $('reposicaoScanBtn').addEventListener('click',async()=>{
   if(!reposicaoPodeLer()||reposicaoAbrindo||reposicaoCam)return;
   const msg=$('reposicaoScanMsg');reposicaoAbrindo=true;const sessao=++reposicaoSessao;let cam;
