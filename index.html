@@ -1012,6 +1012,9 @@ body.sidebarCollapsed .sidebarCalcBtn .sideText{display:none}
     </select>
     <div class="msg">Você também pode informar o código de barras abaixo.</div>
     <label>Código do produto</label><input id="entradaCodigo" inputmode="numeric" placeholder="Código de barras">
+    <button id="entradaScanBtn" class="btn primary" type="button" style="width:100%;margin:8px 0">📷 ESCANEAR PRODUTO PARA ENTRADA</button>
+    <button id="entradaScanStop" class="btn gray hidden" type="button">Fechar câmera</button>
+    <div id="entradaReader"></div><div id="entradaScanMsg" role="status"></div>
     <div class="grid2">
       <div><label id="entradaQtdLabel">Quantidade recebida</label><input id="entradaQtd" type="number" min="1" step="1" value="1"><div id="entradaConversao" class="small"></div></div>
       <div><label id="entradaCustoLabel">Custo unitário desta compra</label><input id="entradaCusto" type="number" min="0" step="0.01"><div id="entradaCustoPreview" class="small"></div></div>
@@ -2003,7 +2006,7 @@ function aplicarBloqueiosDemo(){
   document.querySelectorAll('#appMain input,#appMain textarea').forEach(el=>{
     if(!liberarIds.has(el.id))el.disabled=true;
   });
-  const bloqueados=['gerarCodigoProdutoBtn','scanBtn','addBtn','finalizarBtn','salvarClienteBtn','cancelarClienteBtn','salvarProdutoBtn','cancelarProdutoBtn','registrarEntradaBtn','reposicaoScanBtn','adicionarReposicaoBtn','limparCompradosReposicaoBtn','salvarCaixaBtn','salvarConfigCaixaBtn','ativarPushCaixaBtn','testarPushCaixaBtn','desativarPushCaixaBtn','sincronizarAgoraBtn','enviarLocalNuvemBtn','alterarMinhaSenhaBtn','salvarFuncionarioBtn','cancelarFuncionarioBtn','salvarMaquinaBtn','cancelarMaquinaBtn','restoreBtn','apagarBtn','confirmarRegistrarVendaBtn','salvarVendaEditBtn','confirmarExcluirVendaBtn','confirmarPagamentoFiadoBtn','salvarEdicaoFechamentoBtn','confirmarExcluirFechamentoBtn','confirmarSenhaUsuarioBtn','lembreteFecharAgoraBtn','lembreteDepoisBtn','comboAdicionarItemBtn','salvarComboBtn','cancelarComboBtn'];
+  const bloqueados=['gerarCodigoProdutoBtn','scanBtn','addBtn','finalizarBtn','salvarClienteBtn','cancelarClienteBtn','salvarProdutoBtn','cancelarProdutoBtn','registrarEntradaBtn','entradaScanBtn','reposicaoScanBtn','adicionarReposicaoBtn','limparCompradosReposicaoBtn','salvarCaixaBtn','salvarConfigCaixaBtn','ativarPushCaixaBtn','testarPushCaixaBtn','desativarPushCaixaBtn','sincronizarAgoraBtn','enviarLocalNuvemBtn','alterarMinhaSenhaBtn','salvarFuncionarioBtn','cancelarFuncionarioBtn','salvarMaquinaBtn','cancelarMaquinaBtn','restoreBtn','apagarBtn','confirmarRegistrarVendaBtn','salvarVendaEditBtn','confirmarExcluirVendaBtn','confirmarPagamentoFiadoBtn','salvarEdicaoFechamentoBtn','confirmarExcluirFechamentoBtn','confirmarSenhaUsuarioBtn','lembreteFecharAgoraBtn','lembreteDepoisBtn','comboAdicionarItemBtn','salvarComboBtn','cancelarComboBtn'];
   bloqueados.forEach(id=>{const b=$(id);if(b){b.classList.add('demo-bloqueado');b.setAttribute('aria-disabled','true');b.title='Bloqueado no modo demonstração';}});
   if($('cloudStatus'))$('cloudStatus').innerHTML='<b>👁️ Ambiente de demonstração</b><br><span class="small">Nenhum dado real da loja é consultado. Apenas o contador anônimo de acesso à demonstração pode ser enviado ao Supabase.</span>';
   if($('pushCaixaStatus'))$('pushCaixaStatus').innerHTML='🔔 Push externo disponível na versão real. Testes ficam bloqueados no modo demonstração.';
@@ -5142,6 +5145,33 @@ function atualizarPreviewCustoMedioEntrada(){
   box.innerHTML='Custo médio atual: <b>'+money(custoAnterior)+'</b> → após esta entrada: <b>'+money(novoCustoMedio)+'</b>'+rentAviso(novoCustoMedio,p.preco);
 }
 
+let entradaCam=null,entradaAbrindo=false,entradaSessao=0;
+function entradaPodeLer(){return !MODO_DEMO&&!!usuarioAtual()&&podeAcessar('estoque')&&!document.hidden&&$('entradaScanBtn').getClientRects().length>0;}
+async function fecharEntradaCam(){entradaSessao++;const cam=entradaCam;entradaCam=null;$('entradaScanStop').classList.add('hidden');if(cam){try{await cam.stop();}catch(e){}try{await cam.clear();}catch(e){}}}
+function selecionarEntradaLida(txt){
+ const c=normalizarCodigoLido(txt),p=Object.hasOwn(produtos,c)?produtos[c]:null,msg=$('entradaScanMsg');
+ $('entradaProdutoSelect').value='';$('entradaCodigo').value='';$('entradaQtd').value='1';$('entradaCusto').value='';$('entradaMsg').textContent='';$('entradaConversao').textContent='';$('entradaCustoPreview').textContent='';$('entradaQtdLabel').textContent='Quantidade recebida';
+ if(!p||p.ativo===false){msg.className='msg err';msg.textContent='Produto não cadastrado ou inativo: '+c;return false;}
+ preencherSelectEntrada();carregarProdutoEntrada(c);msg.className='msg ok';msg.textContent='Produto selecionado. Confira a quantidade e o custo desta compra antes de registrar a entrada.';$('entradaQtd').focus();return true;
+}
+$('entradaScanBtn').addEventListener('click',async()=>{
+ if(!entradaPodeLer()||entradaAbrindo||entradaCam)return;
+ const msg=$('entradaScanMsg');entradaAbrindo=true;const sessao=++entradaSessao;let cam;
+ msg.className='msg';msg.textContent='Abrindo câmera...';$('entradaScanStop').classList.remove('hidden');
+ try{await pararScanner();await cfFecharCamera();await fecharReposicaoCam();if(inventarioScanner){try{await inventarioScanner.stop();}catch(e){}try{await inventarioScanner.clear();}catch(e){}inventarioScanner=null;}
+ if(sessao!==entradaSessao||!entradaPodeLer())return;
+ if(typeof Html5Qrcode==='undefined')throw Error('Leitor indisponível');
+ cam=new Html5Qrcode('entradaReader');entradaCam=cam;let lido=false;
+ await cam.start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>({width:Math.floor(w*.85),height:Math.floor(h*.45)})},async txt=>{if(lido||entradaCam!==cam||sessao!==entradaSessao)return;lido=true;await fecharEntradaCam();if(entradaPodeLer()&&entradaSessao===sessao+1)selecionarEntradaLida(txt);},()=>{});
+ if(entradaCam!==cam||!entradaPodeLer()){try{await cam.stop();}catch(e){}try{await cam.clear();}catch(e){}if(entradaCam===cam)await fecharEntradaCam();return;}
+ msg.textContent='Aponte para o código de barras.';
+ }catch(e){await fecharEntradaCam();msg.className='msg err';msg.textContent='Não foi possível abrir a câmera. Confira a permissão ou use a seleção manual.';}finally{entradaAbrindo=false;if(!entradaCam)$('entradaScanStop').classList.add('hidden');}
+});
+$('entradaScanStop').addEventListener('click',fecharEntradaCam);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)fecharEntradaCam();});
+window.addEventListener('pagehide',fecharEntradaCam);
+document.addEventListener('click',e=>{if(e.target.closest('.sidebarSub,.sidebarMain,.sidebarSectionOnly,#sairBtn,#reposicaoScanBtn')&&!e.target.closest('[data-target="ancEstoqueEntrada"]'))fecharEntradaCam();});
+
 $('entradaProdutoSelect').addEventListener('change',function(){
   if(this.value)carregarProdutoEntrada(this.value);
 });
@@ -6981,7 +7011,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('alertaEstoqueOv
 
 const DEMO_WRITE_SELECTORS=[
   '#cfSalvar',
-  '#gerarCodigoProdutoBtn','#scanBtn','#addBtn','#finalizarBtn','#salvarClienteBtn','#cancelarClienteBtn','#salvarProdutoBtn','#cancelarProdutoBtn','#registrarEntradaBtn','#reposicaoScanBtn','#adicionarReposicaoBtn','#limparCompradosReposicaoBtn','.reposicaoComprado','.reposicaoExcluir',
+  '#gerarCodigoProdutoBtn','#scanBtn','#addBtn','#finalizarBtn','#salvarClienteBtn','#cancelarClienteBtn','#salvarProdutoBtn','#cancelarProdutoBtn','#registrarEntradaBtn','#entradaScanBtn','#reposicaoScanBtn','#adicionarReposicaoBtn','#limparCompradosReposicaoBtn','.reposicaoComprado','.reposicaoExcluir',
   '#salvarCaixaBtn','#salvarConfigCaixaBtn','#ativarPushCaixaBtn','#testarPushCaixaBtn','#desativarPushCaixaBtn','#sincronizarAgoraBtn','#enviarLocalNuvemBtn',
   '#alterarMinhaSenhaBtn','#salvarFuncionarioBtn','#cancelarFuncionarioBtn','#salvarMaquinaBtn','#cancelarMaquinaBtn','#restoreBtn','#apagarBtn',
   '#confirmarRegistrarVendaBtn','#salvarVendaEditBtn','#confirmarExcluirVendaBtn','#confirmarPagamentoFiadoBtn','#salvarEdicaoFechamentoBtn','#confirmarExcluirFechamentoBtn','#confirmarSenhaUsuarioBtn',
