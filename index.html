@@ -2229,7 +2229,7 @@ async function mbVerificarConflito(){
     if(loja!==lojaIdNuvem||geracao!==mbGeracao||!mbIguais(local,estadoLocal()))return;
     if(!data?.dados)throw Error('Estado da nuvem não encontrado.');
     if(mbIguais(local,data.dados)){
-      mbRevisao=data.updated_at;mbVendasBase=new Map((data.dados.vendas||[]).map(v=>[String(v.id),v]));
+      mbCacheConfirmado=null;mbRevisao=data.updated_at;mbVendasBase=new Map((data.dados.vendas||[]).map(v=>[String(v.id),v]));
       localStorage.removeItem(mbChavePendente());mbPendente=false;mbConflito=false;mbTentativa=null;mbPendenteOriginal=null;
       salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});mbAviso('');renderCloudStatus('✅ Dados confirmados na nuvem','ok');return;
     }
@@ -2262,7 +2262,7 @@ async function mbVerificarConflito(){
           if(!confirm('Confirme somente após salvar o arquivo de backup. Atualizar este aparelho com os dados da nuvem?'))return;
           clearTimeout(timerSync);
           aplicarEstadoNuvem(JSON.parse(JSON.stringify(r.data.dados)));
-          mbRevisao=r.data.updated_at;mbVendasBase=new Map((r.data.dados.vendas||[]).map(v=>[String(v.id),v]));
+          mbCacheConfirmado=null;mbRevisao=r.data.updated_at;mbVendasBase=new Map((r.data.dados.vendas||[]).map(v=>[String(v.id),v]));
           localStorage.removeItem(mbChavePendente());mbPendente=false;mbConflito=false;mbTentativa=null;mbPendenteOriginal=null;
           salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});mbAviso('');renderCloudStatus('✅ Atualizado com os dados do Supabase','ok');
         }catch(e){mbAviso('Atualização não concluída: '+(e.message||e));}finally{mbConsultando=false;}
@@ -2275,18 +2275,26 @@ function mbGuardar(){
   try{localStorage.setItem(mbChavePendente(),JSON.stringify({revisao:mbRevisao,dados:estadoLocal(),tentativa:mbTentativa,original:mbPendenteOriginal}));return true;}
   catch(e){mbAviso('Falha ao guardar cópia pendente. Exporte os dados agora.');return false;}
 }
-async function baixarEstadoNuvem(){
+let mbCacheConfirmado=null;
+async function baixarEstadoNuvem(apenasSeMudou=false){
   if(mbEnviando||mbConsultando)throw Error('Sincronização em andamento.');
-  if(mbLojaBase!==lojaIdNuvem){mbLojaBase=lojaIdNuvem;mbVendasBase=new Map();cancelamentosPdv=Object.create(null);mbRevisao=null;mbPendente=false;mbConflito=false;mbTentativa=null;mbPendenteOriginal=null;const raw=localStorage.getItem(mbChavePendente());if(raw){const pend=JSON.parse(raw);mbRevisao=pend.revisao;mbPendente=true;mbTentativa=pend.tentativa||null;mbPendenteOriginal=pend.original||pend.dados;aplicarEstadoNuvem(pend.dados);}}
+  if(mbLojaBase!==lojaIdNuvem){mbCacheConfirmado=null;mbLojaBase=lojaIdNuvem;mbVendasBase=new Map();cancelamentosPdv=Object.create(null);mbRevisao=null;mbPendente=false;mbConflito=false;mbTentativa=null;mbPendenteOriginal=null;const raw=localStorage.getItem(mbChavePendente());if(raw){const pend=JSON.parse(raw);mbRevisao=pend.revisao;mbPendente=true;mbTentativa=pend.tentativa||null;mbPendenteOriginal=pend.original||pend.dados;aplicarEstadoNuvem(pend.dados);}}
   if(mbPendente){await enviarEstadoNuvem('pendências');return {dados:estadoLocal(),updated_at:mbRevisao};}
   mbConsultando=true;const loja=lojaIdNuvem,geracao=mbGeracao;
   try{
+    if(apenasSeMudou&&mbCacheConfirmado?.loja===loja&&mbCacheConfirmado.revisao===mbRevisao){
+      const meta=await sb.from('app_state').select('updated_at').eq('loja_id',loja).maybeSingle();
+      if(meta.error)throw meta.error;
+      if(loja!==lojaIdNuvem||geracao!==mbGeracao||mbPendente)return {dados:estadoLocal(),updated_at:mbRevisao};
+      if(meta.data&&meta.data.updated_at===mbRevisao&&mbIguais(mbCacheConfirmado.dados,estadoLocal()))return {dados:estadoLocal(),updated_at:mbRevisao};
+    }
     const {data,error}=await sb.from('app_state').select('dados,updated_at,updated_by').eq('loja_id',loja).maybeSingle();
     if(error)throw Error(error.message);
     if(loja!==lojaIdNuvem||geracao!==mbGeracao||mbPendente)return {dados:estadoLocal(),updated_at:mbRevisao};
     if(!data){mbRevisao=null;return null;}
     mbVendasBase=new Map((data.dados?.vendas||[]).map(v=>[String(v.id),JSON.parse(JSON.stringify(v))]));
     aplicarEstadoNuvem(data.dados||{});mbRevisao=data.updated_at;
+    mbCacheConfirmado={loja,revisao:mbRevisao,dados:JSON.parse(JSON.stringify(data.dados||{}))};
     salvarCloudMeta({ultimaConsulta:new Date().toISOString(),ultimaAlteracaoNuvem:mbRevisao});
     mbAviso('');renderCloudStatus('✅ Sincronizado com a nuvem','ok');return data;
   }finally{mbConsultando=false;}
@@ -2300,7 +2308,7 @@ async function enviarEstadoNuvem(motivo='automático'){
   const original=mbPendenteOriginal;
   let confirmado=false;
   function confirmar(revisao,dados){
-    mbRevisao=revisao;mbTentativa=null;mbPendenteOriginal=null;mbConflito=false;
+    mbRevisao=revisao;mbCacheConfirmado={loja,revisao,dados:JSON.parse(JSON.stringify(dados))};mbTentativa=null;mbPendenteOriginal=null;mbConflito=false;
     mbVendasBase=new Map((dados.vendas||[]).map(v=>[String(v.id),v]));
     if(geracao===mbGeracao&&mbIguais(local,JSON.parse(JSON.stringify(estadoLocal())))){
       localStorage.removeItem(mbChavePendente());mbPendente=false;mbAviso('');renderCloudStatus('✅ Dados confirmados na nuvem','ok');
@@ -2310,7 +2318,14 @@ async function enviarEstadoNuvem(motivo='automático'){
   }
   try{
     if(!mbGuardar())return;
-    const r=await sb.from('app_state').select('dados,updated_at').eq('loja_id',loja).maybeSingle();
+    let r;
+    if(!mbTentativa&&mbRevisao&&mbCacheConfirmado?.loja===loja&&mbCacheConfirmado.revisao===mbRevisao){
+      const meta=await sb.from('app_state').select('updated_at').eq('loja_id',loja).maybeSingle();
+      if(meta.error)throw meta.error;
+      if(loja!==lojaIdNuvem)return;
+      if(meta.data&&meta.data.updated_at===mbRevisao)r={data:{updated_at:mbRevisao,dados:mbCacheConfirmado.dados},error:null};
+    }
+    if(!r)r=await sb.from('app_state').select('dados,updated_at').eq('loja_id',loja).maybeSingle();
     if(loja!==lojaIdNuvem)return;
     if(r.error)throw r.error;
     const remoto=r.data;
@@ -2345,7 +2360,7 @@ function agendarSyncNuvem(){
 function iniciarRealtimeNuvem(){
   try{if(canalNuvem)sb.removeChannel(canalNuvem)}catch(e){}
   canalNuvem=sb.channel('mini-box-'+lojaIdNuvem).on('postgres_changes',{event:'*',schema:'public',table:'app_state',filter:'loja_id=eq.'+lojaIdNuvem},()=>{
-    if(!mbPendente&&!mbEnviando&&!mbConsultando&&!MODO_DEMO)baixarEstadoNuvem().catch(console.error);
+    if(!mbPendente&&!mbEnviando&&!mbConsultando&&!MODO_DEMO)baixarEstadoNuvem(true).catch(console.error);
   }).subscribe();
 }
 window.addEventListener('beforeunload',e=>{if(!MODO_DEMO&&(mbPendente||mbEnviando)){e.preventDefault();e.returnValue='';}});
@@ -2585,7 +2600,7 @@ $('logoutBtn').addEventListener('click',async function(){
   if(mbPendente||mbEnviando){alert('Existem dados pendentes. Exporte e resolva a sincronização antes de sair.');return;}
   await pararScanner();
   try{if(canalNuvem)await sb.removeChannel(canalNuvem)}catch(e){}
-  canalNuvem=null;mbLojaBase=null;mbRevisao=null;mbAviso('');
+  canalNuvem=null;mbCacheConfirmado=null;mbLojaBase=null;mbRevisao=null;mbAviso('');
   usuarioNuvem=null;perfilNuvem=null;lojaIdNuvem=null;
   await sb.auth.signOut();
   mostrarLogin();
@@ -7109,7 +7124,7 @@ async function cfSalvar(){
   const registro={id:crypto.randomUUID?.()||Date.now()+'_'+Math.random(),codigo:c,nome:p.nome,anterior:base,novo:q,motivo,obs,data:new Date().toISOString(),operador:operador.nome||operador.email,operadorId:operador.id};
   const dados={...r.dados,produtos:{...r.dados.produtos,[c]:{...r.dados.produtos[c],estoque:q}},ajustesConferencia:[...(Array.isArray(r.dados.ajustesConferencia)?r.dados.ajustesConferencia:[]),registro]};
   const agora=new Date().toISOString();const res=await sb.from('app_state').update({dados,updated_at:agora,updated_by:operador.id}).eq('loja_id',loja).eq('updated_at',r.updated_at).select('updated_at');if(res.error)throw res.error;if(!res.data?.length)throw Error('Outra alteração ocorreu na nuvem. Confira novamente.');
-  if(loja===lojaIdNuvem&&usuarioAtual()?.id===operador.id){if(!mbPendente)mbRevisao=res.data[0].updated_at;if(Number(produtos[c]?.estoque)===base)produtos[c].estoque=q;if(!ajustesConferencia.some(x=>x.id===registro.id))ajustesConferencia.push(registro);persist(false);cfBase=q;atualizarTudo();cfLimpar();cfMensagem('Ajuste salvo na nuvem. Pode conferir o próximo produto.','ok');beep();}
+  if(loja===lojaIdNuvem&&usuarioAtual()?.id===operador.id){mbCacheConfirmado=null;if(!mbPendente)mbRevisao=res.data[0].updated_at;if(Number(produtos[c]?.estoque)===base)produtos[c].estoque=q;if(!ajustesConferencia.some(x=>x.id===registro.id))ajustesConferencia.push(registro);persist(false);cfBase=q;atualizarTudo();cfLimpar();cfMensagem('Ajuste salvo na nuvem. Pode conferir o próximo produto.','ok');beep();}
  }catch(e){cfMensagem('Não foi possível confirmar: '+(e.message||e),'err');}finally{cfOcupado=false;$('cfSalvar').disabled=false;}
 }
 function cfCanon(x){if(Array.isArray(x))return '['+x.map(cfCanon).join(',')+']';if(x&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+cfCanon(x[k])).join(',')+'}';return JSON.stringify(x);}
